@@ -1,0 +1,209 @@
+// Relatório para o cliente (prévia na tela e PDF). Só formata o que as APIs devolveram:
+// as únicas contas são somas de valores já publicados (em centavos inteiros) e o percentual
+// do total sobre a base, para leitura.
+import { infoEstado, resumoItemRG, resumoItemSN, totaisRG, totaisSN } from './mapeamento.js';
+
+export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const centavos = (v) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? 0 : Math.round(Number(v) * 100));
+export const reais = (c) => `R$ ${(c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const porcento = (parte, todo) => (todo > 0 ? `${((parte / todo) * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%` : '—');
+export const aliqBR = (v) => esc(String(v ?? '').trim().replace('.', ','));
+export const dataBR = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
+
+function nomeItem(it, i) {
+  if (String(it?.descricao || '').trim()) return esc(it.descricao.trim());
+  const cod = it?.ncm ? `NCM ${esc(it.ncm)}` : it?.nbs ? `NBS ${esc(it.nbs)}` : '';
+  return `Item ${i + 1}${cod ? ` <span class="text-slate-500">(${cod})</span>` : ''}`;
+}
+
+/** Descrição curta da classificação tributária, vinda dos dados abertos da Receita. */
+function tratamento(cClassTrib, csts) {
+  for (const c of csts || []) {
+    const ct = (c.classificacoesTributarias || []).find((x) => x.codigo === cClassTrib);
+    if (ct) {
+      const d = String(ct.descricao || '').replace(/\s+/g, ' ').trim();
+      return d.length > 110 ? `${d.slice(0, 107)}…` : d;
+    }
+  }
+  return '';
+}
+
+/** Motivo em linguagem simples para um item que ficou fora da conta. */
+function motivoSimples(r) {
+  if (r.motivo?.descricao) return esc(r.motivo.descricao);
+  if (r.estado === 'INCONSISTENCIA_ENTRADA') return 'Dados do item em revisão pela Conser.';
+  if (r.estado === 'NAO_IMPLEMENTADO') return 'Situação ainda não coberta pela calculadora oficial.';
+  return 'Não foi possível calcular este item agora.';
+}
+
+export function relatorioRG(res, csts) {
+  const t = totaisRG(res.interp.bruto) || {};
+  const base = centavos(t['Base CBS/IBS']), cbs = centavos(t.CBS), ibs = centavos(t.IBS), is = centavos(t['Imposto Seletivo']);
+  const temIS = t['Imposto Seletivo'] !== undefined && t['Imposto Seletivo'] !== null;
+  const linhas = [];
+  const fora = [];
+  for (const r of res.interp.itens) {
+    const it = res.itensEnviados[r.indice];
+    if (!r.tribCalc) { fora.push(`<li><b>${nomeItem(it, res.indices[r.indice])}</b>: ${motivoSimples(r)}</li>`); continue; }
+    const s = resumoItemRG(r.tribCalc);
+    const bc = centavos(s.vBC), c = centavos(s.vCBS), i = centavos(s.vIBS), v = centavos(s.vIS);
+    const trat = tratamento(it.cClassTrib, csts);
+    linhas.push(`
+      <tr class="border-b border-slate-200">
+        <td>${nomeItem(it, res.indices[r.indice])}${trat ? `<div class="mt-0.5 text-[11px] leading-snug text-slate-500">${esc(trat)}</div>` : ''}</td>
+        <td class="num">${reais(bc)}</td>
+        <td class="num">${reais(c)}</td>
+        <td class="num">${reais(i)}</td>
+        ${temIS ? `<td class="num">${s.vIS !== undefined ? reais(v) : '—'}</td>` : ''}
+        <td class="num font-semibold">${porcento(c + i, bc)}</td>
+      </tr>`);
+  }
+  const simulado = res.interp.itens.some((r) => r.estado === 'CALCULO_SIMULADO');
+  const c = res.cab;
+  return {
+    destaque: `
+      <p class="text-sm text-slate-600">Em uma venda de <b class="text-navy-800">${reais(base)}</b>, os novos tributos sobre o consumo ficariam assim:</p>
+      <div class="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded border border-navy-100 bg-navy-100 ${temIS ? 'md:grid-cols-4' : 'md:grid-cols-3'}">
+        <div class="bg-white p-3"><div class="text-xs text-slate-500">CBS (federal)</div><div class="text-xl font-bold text-navy-800">${reais(cbs)}</div></div>
+        <div class="bg-white p-3"><div class="text-xs text-slate-500">IBS (estado e município)</div><div class="text-xl font-bold text-navy-800">${reais(ibs)}</div></div>
+        ${temIS ? `<div class="bg-white p-3"><div class="text-xs text-slate-500">Imposto Seletivo</div><div class="text-xl font-bold text-navy-800">${reais(is)}</div></div>` : ''}
+        <div class="col-span-2 bg-navy-800 p-3 text-white md:col-span-1"><div class="text-xs text-navy-200">CBS + IBS sobre a venda</div><div class="text-xl font-bold">${porcento(cbs + ibs, base)}</div></div>
+      </div>`,
+    tabela: `
+      <table class="w-full text-sm">
+        <thead><tr class="border-b-2 border-navy-800 text-xs uppercase tracking-wide text-navy-800">
+          <th>Produto ou serviço</th><th class="num">Valor</th><th class="num">CBS</th><th class="num">IBS</th>${temIS ? '<th class="num">Seletivo</th>' : ''}<th class="num">Carga</th>
+        </tr></thead>
+        <tbody>${linhas.join('')}</tbody>
+        <tfoot><tr class="font-semibold text-navy-800">
+          <td>Total</td><td class="num">${reais(base)}</td><td class="num">${reais(cbs)}</td><td class="num">${reais(ibs)}</td>${temIS ? `<td class="num">${reais(is)}</td>` : ''}<td class="num">${porcento(cbs + ibs, base)}</td>
+        </tr></tfoot>
+      </table>`,
+    fora,
+    entenda: [
+      '<b>CBS</b> é a contribuição federal que substitui o PIS e a Cofins.',
+      '<b>IBS</b> é o imposto de estados e municípios que vai substituir aos poucos o ICMS e o ISS, até 2033.',
+      temIS ? '<b>Imposto Seletivo</b> incide sobre produtos prejudiciais à saúde ou ao meio ambiente, como bebidas alcoólicas e cigarros. Quando há Seletivo, ele também entra na base da CBS e do IBS.' : '',
+      '<b>Carga</b> é quanto CBS + IBS representam sobre o valor de cada item. Itens com redução prevista em lei (como os da cesta básica) aparecem com carga menor ou zero.',
+      simulado ? `As alíquotas de 2027 em diante ainda serão confirmadas oficialmente. Esta simulação usa CBS de <b>${aliqBR(c.aliqCbs)}%</b>, IBS estadual de <b>${aliqBR(c.aliqIbsUf)}%</b> e IBS municipal de <b>${aliqBR(c.aliqIbsMun)}%</b>, salvo quando indicado outro valor no item.` : '',
+    ].filter(Boolean),
+    regime: 'Lucro Presumido ou Real (regime regular)',
+  };
+}
+
+export function relatorioSN(res) {
+  const t = totaisSN(res.interp.bruto) || {};
+  const receita = centavos(t['Receita bruta (vRBSNtot)']), cbs = centavos(t.CBS), ibs = centavos(t.IBS);
+  const linhas = [];
+  const fora = [];
+  for (const r of res.interp.itens) {
+    const it = res.itensEnviados[r.indice];
+    const nome = nomeItem(it, res.indices[r.indice]);
+    if (!r.tribCalc || r.estado === 'NAO_CALCULADO' || !infoEstado(r.estado).valido) { fora.push(`<li><b>${nome}</b>: ${motivoSimples(r)}</li>`); continue; }
+    const s = resumoItemSN(r.tribCalc);
+    const rec = centavos(s.vRBSNitem), c = centavos(s.vCBSSN), i = centavos(s.vIBSSN);
+    linhas.push(`
+      <tr class="border-b border-slate-200">
+        <td>${nome}</td>
+        <td class="num">${reais(rec)}</td>
+        <td class="num">${reais(c)}</td>
+        <td class="num">${reais(i)}</td>
+        <td class="num font-semibold">${porcento(c + i, rec)}</td>
+      </tr>`);
+  }
+  const porFora = res.cab.tpRegimeIBSCBS === '2';
+  return {
+    destaque: `
+      <p class="text-sm text-slate-600">Em vendas de <b class="text-navy-800">${reais(receita)}</b> pelo Simples Nacional, a parte de CBS e IBS fica assim:</p>
+      <div class="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded border border-navy-100 bg-navy-100 md:grid-cols-3">
+        <div class="bg-white p-3"><div class="text-xs text-slate-500">CBS</div><div class="text-xl font-bold text-navy-800">${reais(cbs)}</div></div>
+        <div class="bg-white p-3"><div class="text-xs text-slate-500">IBS</div><div class="text-xl font-bold text-navy-800">${reais(ibs)}</div></div>
+        <div class="col-span-2 bg-navy-800 p-3 text-white md:col-span-1"><div class="text-xs text-navy-200">CBS + IBS sobre as vendas</div><div class="text-xl font-bold">${porcento(cbs + ibs, receita)}</div></div>
+      </div>`,
+    tabela: `
+      <table class="w-full text-sm">
+        <thead><tr class="border-b-2 border-navy-800 text-xs uppercase tracking-wide text-navy-800">
+          <th>Produto ou serviço</th><th class="num">Receita</th><th class="num">CBS</th><th class="num">IBS</th><th class="num">Carga</th>
+        </tr></thead>
+        <tbody>${linhas.join('')}</tbody>
+        <tfoot><tr class="font-semibold text-navy-800">
+          <td>Total</td><td class="num">${reais(receita)}</td><td class="num">${reais(cbs)}</td><td class="num">${reais(ibs)}</td><td class="num">${porcento(cbs + ibs, receita)}</td>
+        </tr></tfoot>
+      </table>`,
+    fora,
+    entenda: [
+      porFora
+        ? 'Nesta simulação, a empresa recolhe <b>CBS e IBS por fora do Simples</b>, pelo regime regular, e o restante dos tributos continua no DAS.'
+        : 'A empresa continua no <b>Simples Nacional</b>. A CBS e o IBS mostrados aqui são a parte desses tributos dentro do DAS, e não um imposto a mais.',
+      '<b>CBS</b> é a contribuição federal que substitui o PIS e a Cofins. <b>IBS</b> é o imposto de estados e municípios que vai substituir aos poucos o ICMS e o ISS.',
+      'Quando quem compra é empresa do regime regular, em regra o crédito que ela aproveita corresponde à CBS e ao IBS calculados nesta venda.',
+      'As alíquotas efetivas usadas foram informadas pela Conser a partir do enquadramento da empresa no Simples.',
+    ],
+    regime: porFora ? 'Simples Nacional, CBS e IBS por fora' : 'Simples Nacional',
+  };
+}
+
+export function htmlApresentacao(res, cliente, csts) {
+  const rg = res.modo === 'rg';
+  const r = rg ? relatorioRG(res, csts) : relatorioSN(res);
+  const cli = cliente;
+  const emitido = res.emitidoEm.toLocaleDateString('pt-BR');
+  return `
+    <div class="nao-imprime mx-auto mb-3 flex max-w-[820px] flex-wrap items-center justify-end gap-2">
+      <span class="mr-auto text-sm text-white/80">Prévia do relatório. Use "Salvar PDF" e escolha <b>Salvar como PDF</b> na impressora.</span>
+      <button id="btn-imprimir" class="btn-cobre">Salvar PDF / imprimir</button>
+      <button id="btn-fechar-apresentacao" class="btn bg-white text-navy-800 hover:bg-navy-50">Fechar</button>
+    </div>
+    <article class="folha relatorio mx-auto max-w-[820px] bg-white p-6 shadow-2xl md:p-10">
+      <header class="flex items-start justify-between gap-4 border-b-2 border-copper-500 pb-4">
+        <div class="flex items-center gap-3">
+          <img src="assets/img/logo-conser.jpg" alt="" class="h-14 w-14 rounded-full">
+          <div>
+            <p class="text-lg font-bold leading-tight text-navy-800">Conser Contabilidade</p>
+            <p class="text-xs text-slate-500">Caicó/RN · atendendo todo o Seridó</p>
+          </div>
+        </div>
+        <div class="text-right text-xs text-slate-500">
+          <p>Emitido em ${esc(emitido)}</p>
+          ${cli.responsavel ? `<p>Responsável: ${esc(cli.responsavel)}</p>` : ''}
+        </div>
+      </header>
+
+      <section class="mt-6">
+        <h1 class="text-2xl font-bold leading-tight text-navy-900 md:text-3xl">Como a Reforma Tributária afeta ${cli.nome ? esc(cli.nome) : 'a sua empresa'}</h1>
+        <p class="mt-1 text-sm text-slate-500">
+          ${cli.cnpj ? `CNPJ ${esc(cli.cnpj)} · ` : ''}${esc(r.regime)} · operação simulada em ${esc(dataBR(res.cab.data))}
+        </p>
+      </section>
+
+      <section class="mt-6 quebra-evitar">${r.destaque}</section>
+
+      ${res.interp.parcial ? `<p class="mt-4 rounded border border-copper-200 bg-copper-50 p-3 text-sm text-copper-900">${res.interp.validos} de ${res.interp.total} itens entraram nesta conta. Os demais estão listados no fim do relatório.</p>` : ''}
+
+      <section class="tabela-rolavel mt-6 quebra-evitar overflow-x-auto">${r.tabela}</section>
+
+      ${cli.obs ? `
+      <section class="mt-6 quebra-evitar border-l-4 border-copper-500 bg-slate-50 p-4">
+        <p class="text-xs font-semibold uppercase tracking-wide text-copper-700">Recado da Conser</p>
+        <p class="mt-1 whitespace-pre-line text-sm text-slate-800">${esc(cli.obs)}</p>
+      </section>` : ''}
+
+      <section class="mt-6 quebra-evitar">
+        <h2 class="text-sm font-bold text-navy-800">Para entender os números</h2>
+        <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">${r.entenda.map((x) => `<li>${x}</li>`).join('')}</ul>
+      </section>
+
+      ${r.fora.length ? `
+      <section class="mt-6 quebra-evitar">
+        <h2 class="text-sm font-bold text-navy-800">Itens fora desta conta</h2>
+        <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">${r.fora.join('')}</ul>
+      </section>` : ''}
+
+      <footer class="mt-8 border-t border-slate-200 pt-4 text-[11px] leading-relaxed text-slate-500">
+        <p>Estimativa feita com as calculadoras oficiais da Receita Federal para a Reforma Tributária do Consumo (LC 214/2025)
+        ${rg ? '— calculadora do Regime Regular, versão 1.7.2' : '— calculadora do Simples Nacional, versão 1.0.2'}. Os valores dependem dos dados
+        informados e das regras vigentes na data da emissão. Este relatório não substitui a análise da Conser para decisões da sua empresa.</p>
+        <p class="mt-2 font-medium text-navy-800">Conser Contabilidade · Rua Joaquim Gorgônio, 310, Centro, Caicó/RN · (84) 3417-2309</p>
+      </footer>
+    </article>`;
+}

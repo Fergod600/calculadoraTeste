@@ -1,0 +1,507 @@
+// Bateria da interface (navegador de verdade) + segurança HTTP.
+//
+//   node tests/interface.mjs                  (com o docker compose rodando)
+//   GRUPOS=unidades,requisicoes VERBOSO=1 node tests/interface.mjs
+//   NAVEGADOR="C:/caminho/chrome.exe" node tests/interface.mjs
+//
+// Grupos:
+//   unidades     funções puras do front (formato, XML, planilha, busca, escape)
+//   requisicoes  o JSON que a tela manda para as calculadoras, cenário por cenário
+//   respostas    o que a tela mostra = o que a calculadora devolveu (centavo a centavo, cenários aleatórios)
+//   ataques      XSS, localStorage corrompido, valores inválidos, XML malicioso, colagem gigante,
+//                cliques repetidos, calculadora fora do ar, limite de pedidos
+//   http         cabeçalhos de segurança, rotas fechadas, métodos, limites do gateway, limite de pedidos
+import puppeteer from 'puppeteer-core';
+import { existsSync } from 'node:fs';
+
+const BASE = process.env.BASE || 'http://localhost:8000';
+const VERBOSO = process.env.VERBOSO === '1';
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http').split(',');
+const SEMENTE = Number(process.env.SEMENTE || 20261125);
+const NAVEGADOR = process.env.NAVEGADOR || [
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/chromium', '/usr/bin/google-chrome',
+].find((c) => existsSync(c));
+if (!NAVEGADOR) { console.error('Navegador não encontrado. Informe NAVEGADOR=caminho/do/chrome-ou-edge'); process.exit(2); }
+
+// ------------------------------------------------------------------ registro
+const resultados = [];
+function registrar(grupo, nome, ok, detalhe = '') {
+  resultados.push({ grupo, nome, ok: !!ok, detalhe });
+  if (VERBOSO || !ok) console.log(`${ok ? '  ✓' : '  ✗'} [${grupo}] ${nome}${ok ? '' : `\n      ${String(detalhe).slice(0, 600)}`}`);
+}
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+let rnd = SEMENTE >>> 0;
+const aleatorio = () => { rnd = (rnd * 1664525 + 1013904223) >>> 0; return rnd / 2 ** 32; };
+const escolher = (l) => l[Math.floor(aleatorio() * l.length)];
+
+// ------------------------------------------------------------------ navegador
+const nav = await puppeteer.launch({ executablePath: NAVEGADOR, headless: true });
+let pagina;
+let errosJs = [];
+let pedidos = [];   // POSTs para as calculadoras: { url, corpo }
+let respostas = {}; // url → corpo JSON da última resposta de observabilidade
+let interceptar = null; // (req) => 'abortar' | {status, body} | undefined
+
+async function novaPagina() {
+  if (pagina) await pagina.close();
+  pagina = await nav.newPage();
+  await pagina.setViewport({ width: 1200, height: 900 });
+  errosJs = []; pedidos = []; respostas = {};
+  pagina.on('pageerror', (e) => errosJs.push(e.message));
+  pagina.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|status of 4\d\d|status of 5\d\d/.test(m.text())) errosJs.push(m.text()); });
+  await pagina.setRequestInterception(true);
+  pagina.on('request', (req) => {
+    if (req.method() === 'POST' && /\/(rg|sn)\//.test(req.url())) pedidos.push({ url: req.url(), corpo: JSON.parse(req.postData() || 'null') });
+    const acao = interceptar?.(req);
+    if (acao === 'abortar') return req.abort('failed');
+    if (acao && typeof acao === 'object') return req.respond(acao);
+    return req.continue();
+  });
+  pagina.on('response', async (r) => {
+    if (/observabilidade\/(regime-geral|simples-nacional)$/.test(r.url()) && r.request().method() === 'POST') {
+      try { respostas[new URL(r.url()).pathname] = await r.json(); } catch { /* não-JSON */ }
+    }
+  });
+  return pagina;
+}
+
+/** Abre a tela com um estado pronto no localStorage (como se o usuário tivesse preenchido). */
+async function abrirCom(estado) {
+  await novaPagina();
+  await pagina.goto(`${BASE}/`, { waitUntil: 'load' });
+  await pagina.evaluate((e) => { localStorage.clear(); if (e !== undefined) localStorage.setItem('conser-simulador-rtc', typeof e === 'string' ? e : JSON.stringify(e)); }, estado);
+  await pagina.reload({ waitUntil: 'load' });
+  await esperarTela();
+}
+const esperarTela = () => pagina.waitForFunction(() => document.querySelectorAll('#itens article').length > 0, { timeout: 30000 }).then(() => espera(300));
+const texto = (sel) => pagina.$eval(sel, (e) => e.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
+async function calcularNaTela() {
+  const antes = pedidos.length;
+  await pagina.click('#btn-calcular');
+  await pagina.waitForFunction(() => !document.querySelector('#btn-calcular').disabled && !/Calculando/.test(document.querySelector('#msg-acao').innerText), { timeout: 60000 });
+  await espera(400);
+  return pedidos.slice(antes);
+}
+const obs = (lista) => lista.filter((p) => /observabilidade\/(regime-geral|simples-nacional)$/.test(p.url));
+
+// ------------------------------------------------------------------ cenários
+const ALIQ = { aliqCbs: '8.8', aliqIbsUf: '0.05', aliqIbsMun: '0.05' };
+const item = (x) => ({ descricao: '', ncm: '', nbs: '', cClassTrib: '000001', baseCalculo: '', quantidade: '', unidade: '', temIS: false, aliqIS: '', aliqISAdRem: '', valorIS: '', aliqCbs: '', aliqIbsUf: '', aliqIbsMun: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', origemBase: '', ...x });
+const estadoRG = (itens, cab = {}, cliente = {}) => ({
+  modo: 'rg', cliente: { nome: 'Cliente Teste', cnpj: '', responsavel: '', obs: '', ...cliente },
+  rg: { cab: { data: '2027-03-10', hora: '10:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ, ...cab }, itens: itens.map(item) },
+  sn: { cab: { data: '2027-03-10', tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '' }, itens: [item({})] },
+});
+const estadoSN = (itens, cab = {}, cliente = {}) => ({
+  modo: 'sn', cliente: { nome: 'Cliente Teste', cnpj: '', responsavel: '', obs: '', ...cliente },
+  rg: estadoRG([{}]).rg,
+  sn: { cab: { data: '2027-03-10', tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '01', pCBSSN: '0,62', pIBSSN: '0', ...cab }, itens: itens.map(item) },
+});
+
+// Combinações conferidas na calculadora oficial (código × tratamento × redução)
+const POOL_RG = [
+  { ncm: '04061090', cClassTrib: '200003' }, { ncm: '10063021', cClassTrib: '200003' }, { ncm: '07020000', cClassTrib: '200014' },
+  { ncm: '34011190', cClassTrib: '200035' }, { ncm: '48181000', cClassTrib: '200035' }, { ncm: '62044200', cClassTrib: '000001' },
+  { ncm: '84713012', cClassTrib: '000001' }, { nbs: '123012100', cClassTrib: '200029' }, { nbs: '122012000', cClassTrib: '200028' },
+  { nbs: '126021000', cClassTrib: '000001' }, { nbs: '113022100', cClassTrib: '200052' },
+];
+const POOL_SN = [{ ncm: '62044200' }, { ncm: '63023100' }, { ncm: '63049900' }, { ncm: '04061090', cClassTrib: '200003' }, { ncm: '84713012' }];
+const valorAleatorio = () => {
+  const reais = escolher([1, 9, 10, 99, 100, 189, 950, 1234, 25000, 999999]);
+  const cent = escolher([0, 1, 5, 25, 50, 99]);
+  const v = reais + cent / 100;
+  // formatos que uma pessoa digitaria
+  return escolher([
+    v.toFixed(2).replace('.', ','),
+    v.toLocaleString('pt-BR', { minimumFractionDigits: 2 }),
+    `R$ ${v.toFixed(2).replace('.', ',')}`,
+    v.toFixed(2),
+  ]);
+};
+
+// ================================================================== 1. unidades
+async function grupoUnidades() {
+  const G = 'unidades';
+  await abrirCom(undefined);
+  const r = await pagina.evaluate(async () => {
+    const f = await import('/assets/js/formato.js');
+    const im = await import('/assets/js/importar.js');
+    const bu = await import('/assets/js/busca.js');
+    const rel = await import('/assets/js/relatorio.js');
+    const saida = {};
+    saida.valorBR = Object.fromEntries(['R$ 1.500,00', '1500,5', '10.50', '1.500', '1.234.567,89', '  79,80 ', '', 'abc', '-5', '1e5', '1,2,3', '0,00', '12.5', '100'].map((v) => [v, f.valorBR(v)]));
+    const nfe = (corpo, extra = '') => `<?xml version="1.0"?>${extra}<NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe><ide><mod>55</mod><nNF>9</nNF></ide><emit><xNome>EMPRESA</xNome><CNPJ>00000000000191</CNPJ><enderEmit><cMun>2402006</cMun><UF>RN</UF></enderEmit><CRT>3</CRT></emit>${corpo}</infNFe></NFe>`;
+    const det = (x = '') => `<det><prod><xProd>ARROZ</xProd><NCM>10063021</NCM><qCom>2</qCom><uCom>UN</uCom><vProd>100.00</vProd><vDesc>5.00</vDesc>${x}</prod><imposto><ICMS><ICMS00><vICMS>18.00</vICMS></ICMS00></ICMS><IPI><IPITrib><vIPI>3.00</vIPI></IPITrib></IPI><IBSCBS><CST>200</CST><cClassTrib>200003</cClassTrib></IBSCBS></imposto></det>`;
+    const tenta = (t) => { try { return { ok: true, v: im.lerNFe(t) }; } catch (e) { return { ok: false, erro: e.message }; } };
+    saida.xmlValido = tenta(nfe(det()));
+    saida.xmlPrefixo = tenta(`<nfe:nfeProc xmlns:nfe="http://www.portalfiscal.inf.br/nfe"><nfe:NFe><nfe:infNFe><nfe:emit><nfe:CRT>1</nfe:CRT></nfe:emit><nfe:det><nfe:prod><nfe:NCM>62044200</nfe:NCM><nfe:vProd>10.00</nfe:vProd></nfe:prod></nfe:det></nfe:infNFe></nfe:NFe></nfe:nfeProc>`);
+    saida.xmlBomba = tenta(`<?xml version="1.0"?><!DOCTYPE l [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;"><!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">]><NFe><infNFe><det><prod><xProd>&c;</xProd></prod></det></infNFe></NFe>`);
+    saida.xmlXXE = tenta(nfe(det(), '<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]>'));
+    saida.xmlQuebrado = tenta('<NFe><infNFe><det>');
+    saida.xmlNaoNfe = tenta('<?xml version="1.0"?><CompNfse><Nfse/></CompNfse>');
+    saida.xmlVazio = tenta('   ');
+    saida.xmlSemItens = tenta(nfe(''));
+    saida.xmlValoresLixo = tenta(nfe('<det><prod><NCM>10063021</NCM><vProd>-50</vProd><vDesc>abc</vDesc><vFrete>1e9</vFrete></prod></det>'));
+    saida.xmlMuitosItens = tenta(nfe(det().repeat(1001)));
+    saida.xmlHtml = tenta(nfe('<det><prod><xProd>&lt;img src=x onerror=alert(1)&gt;</xProd><NCM>10063021</NCM><vProd>1.00</vProd></prod></det>'));
+    saida.colagem = im.lerColagem('Descrição\tNCM\tQtd\tValor\nQueijo\t0406.10.90\t3\t79,80\nServiço;123012100;R$ 300,00\n10063021\t1.234,56\tArroz tipo 1\nsem código\t\t10,00\n84713012\t2\t3\n');
+    saida.colagemGigante = (() => { const x = im.lerColagem('Arroz\t10063021\t10,00\n'.repeat(5000)); return { itens: x.itens.length, cortadas: x.cortadas }; })();
+    const b = async (q, o) => { const x = await bu.buscar(q, 3, o); return [...x.atalhos.map((a) => a.codigo), ...x.resultados.map((y) => y.codigo)]; };
+    saida.busca = {
+      queijo: await b('queijo coalho'), codigo: await b('0406.10.90'), cabelo: await b('corte de cabelo'),
+      cabeloSN: await b('corte de cabelo', { soProdutos: true }), vazio: await b(''), lixo: await b('zzqqxxkk'),
+      injecao: await b('<script>alert(1)</script>'), regex: await b('.*+?()[]{}|\\'),
+    };
+    const t = await bu.tratamentosPara('produto', '04061090', '2027-03-10');
+    saida.tratQueijo = { opcoes: t.opcoes.map((o) => o.cClassTrib), condicionais: t.condicionais.map((o) => o.cClassTrib) };
+    const t2 = await bu.tratamentosPara('servico', '113022100', '2027-03-10');
+    saida.tratContab = { opcoes: t2.opcoes.map((o) => o.cClassTrib), condicionais: t2.condicionais.map((o) => o.cClassTrib) };
+    saida.esc = rel.esc('<img src=x onerror="a()">&\'');
+    return saida;
+  });
+  const v = r.valorBR;
+  registrar(G, 'valorBR: formatos brasileiros', v['R$ 1.500,00'] === '1500.00' && v['1500,5'] === '1500.5' && v['10.50'] === '10.50' && v['1.500'] === '1500' && v['1.234.567,89'] === '1234567.89' && v['  79,80 '] === '79.80' && v['12.5'] === '12.5' && v['100'] === '100', JSON.stringify(v));
+  const RE = /^\d{1,13}(\.\d{1,2})?$/;
+  registrar(G, 'valorBR: lixo não vira número válido', ['abc', '-5', '1e5', '1,2,3', ''].every((k) => !RE.test(v[k])), JSON.stringify(v));
+  const x = r.xmlValido.v;
+  registrar(G, 'XML: lê emitente, itens e impostos', r.xmlValido.ok && x.crt === '3' && x.mod === '55' && x.itens[0].ncm === '10063021' && x.itens[0].vProd === 100 && x.itens[0].vDesc === 5 && x.itens[0].vICMS === 18 && x.itens[0].vIPI === 3 && x.itens[0].cClassTrib === '200003', JSON.stringify(r.xmlValido).slice(0, 300));
+  registrar(G, 'XML: aceita prefixo de namespace (nfe:NFe)', r.xmlPrefixo.ok && r.xmlPrefixo.v.itens[0].ncm === '62044200' && r.xmlPrefixo.v.crt === '1', JSON.stringify(r.xmlPrefixo).slice(0, 200));
+  registrar(G, 'XML: recusa bomba de entidades', !r.xmlBomba.ok && /DOCTYPE/.test(r.xmlBomba.erro), JSON.stringify(r.xmlBomba));
+  registrar(G, 'XML: recusa XXE', !r.xmlXXE.ok && /DOCTYPE/.test(r.xmlXXE.erro), JSON.stringify(r.xmlXXE));
+  registrar(G, 'XML: quebrado / não-NF-e / vazio / sem itens dão mensagem', !r.xmlQuebrado.ok && !r.xmlNaoNfe.ok && /NFS-e/.test(r.xmlNaoNfe.erro) && !r.xmlVazio.ok && !r.xmlSemItens.ok, [r.xmlQuebrado.erro, r.xmlNaoNfe.erro, r.xmlVazio.erro, r.xmlSemItens.erro].join(' | '));
+  const lixo = r.xmlValoresLixo.v?.itens?.[0];
+  registrar(G, 'XML: valores negativos ou inválidos viram 0 (o 1e9 também)', r.xmlValoresLixo.ok && lixo.vProd === 0 && lixo.vDesc === 0 && lixo.vFrete === 0, JSON.stringify(lixo));
+  registrar(G, 'XML: mais de 1000 itens é recusado', !r.xmlMuitosItens.ok && /limite/.test(r.xmlMuitosItens.erro), JSON.stringify(r.xmlMuitosItens).slice(0, 200));
+  registrar(G, 'XML: HTML no nome do produto chega como texto (não como tag)', r.xmlHtml.ok && r.xmlHtml.v.itens[0].xProd === '<img src=x onerror=alert(1)>', JSON.stringify(r.xmlHtml.v?.itens?.[0]));
+  const c = r.colagem;
+  registrar(G, 'colagem: colunas em qualquer ordem, cabeçalho e linhas sem código ignorados',
+    c.itens.length === 4 && c.itens[0].codigo === '04061090' && c.itens[0].valor === '79,80' && c.itens[1].codigo === '123012100' && c.itens[1].tipo === 'servico' && c.itens[1].valor === 'R$ 300,00'
+      && c.itens[2].descricao === 'Arroz tipo 1' && c.itens[2].valor === '1.234,56'
+      && c.itens[3].codigo === '84713012' && c.itens[3].valor === '3' // "quantidade 2, valor 3": vale o último número
+      && c.ignoradas.length === 2, JSON.stringify(c));
+  registrar(G, 'colagem: limite de 1000 linhas', r.colagemGigante.itens === 1000 && r.colagemGigante.cortadas === 4000, JSON.stringify(r.colagemGigante));
+  const bs = r.busca;
+  registrar(G, 'busca: nome, código, atalho de serviço, só produtos no Simples', bs.queijo[0] === '04061090' && bs.codigo[0] === '04061090' && bs.cabelo[0] === '126021000' && !bs.cabeloSN.includes('126021000') && bs.vazio.length === 0, JSON.stringify(bs));
+  registrar(G, 'busca: texto malicioso não quebra (regex, script)', Array.isArray(bs.injecao) && Array.isArray(bs.regex) && bs.lixo.length === 0, JSON.stringify(bs));
+  registrar(G, 'tratamento: queijo = cesta básica + normal; condicionais só do ramo', r.tratQueijo.opcoes.join() === '200003,000001' && !r.tratQueijo.condicionais.includes('200009'), JSON.stringify(r.tratQueijo));
+  registrar(G, 'tratamento: contabilidade = normal + profissão regulamentada (condicional)', r.tratContab.opcoes.join() === '000001' && r.tratContab.condicionais.includes('200052'), JSON.stringify(r.tratContab));
+  registrar(G, 'escape de HTML', r.esc === '&lt;img src=x onerror=&quot;a()&quot;&gt;&amp;&#39;', r.esc);
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
+// ================================================================== 2. requisições
+async function grupoRequisicoes() {
+  const G = 'requisicoes';
+  // a) exemplo do regime regular
+  await abrirCom(undefined);
+  await pagina.click('#btn-exemplo'); await esperarTela(); await espera(1500);
+  let ps = obs(await calcularNaTela());
+  let c = ps[0]?.corpo;
+  const its = c?.itens || [];
+  registrar(G, 'RG: um pedido de observabilidade, 6 itens numerados 1..6', ps.length === 1 && its.length === 6 && its.map((x) => x.numero).join() === '1,2,3,4,5,6', JSON.stringify(c).slice(0, 300));
+  registrar(G, 'RG: cabeçalho (data, UF, município, NFC-e)', c?.dhFatoGerador === '2027-03-10T10:00:00-03:00' && c.uf === 'RN' && c.municipio === 2402006 && c.tpDoc === 65, JSON.stringify({ dh: c?.dhFatoGerador, uf: c?.uf, m: c?.municipio, t: c?.tpDoc }));
+  registrar(G, 'RG: CST sai do cClassTrib e as alíquotas padrão vão em todo item', its.every((x) => x.cst === x.cClassTrib.slice(0, 3) && x.aliquotasNominais?.cbs === 8.8 && x.aliquotasNominais.ibsEstadual === 0.05 && x.aliquotasNominais.ibsMunicipal === 0.05), JSON.stringify(its.map((x) => [x.cst, x.cClassTrib, x.aliquotasNominais])));
+  registrar(G, 'RG: valores "79,80" chegam como número 79.8', its[0]?.baseCalculo === 79.8 && its[5]?.baseCalculo === 189, JSON.stringify(its.map((x) => x.baseCalculo)));
+  registrar(G, 'RG: descrição e campos internos da tela não vão para a calculadora', its.every((x) => !('descricao' in x) && !('temIS' in x) && !('origemBase' in x) && !('aliqCbs' in x)), Object.keys(its[0] || {}).join(','));
+  registrar(G, 'RG: com todos válidos, chama também o endpoint clássico (para o XML)', pedidos.some((p) => /\/rg\/calculadora\/regime-geral$/.test(p.url)), pedidos.map((p) => p.url).join(' '));
+
+  // b) alíquota diferente num item, serviço junto, Seletivo
+  await abrirCom(estadoRG([
+    { descricao: 'Notebook', ncm: '84713012', baseCalculo: '1.000,00', aliqCbs: '10' },
+    { descricao: 'Consulta', nbs: '123012100', cClassTrib: '200029', baseCalculo: '300' },
+    { descricao: 'Cerveja', ncm: '22030000', baseCalculo: '90,00', temIS: true, aliqIS: '10' },
+  ]));
+  ps = obs(await calcularNaTela()); c = ps[0]?.corpo;
+  const [n, s, b] = c?.itens || [];
+  registrar(G, 'RG: alíquota do item sobrepõe a padrão só naquele item', n?.aliquotasNominais?.cbs === 10 && s?.aliquotasNominais?.cbs === 8.8, JSON.stringify([n?.aliquotasNominais, s?.aliquotasNominais]));
+  registrar(G, 'RG: com serviço (NBS), o tipo de documento não é enviado', c && !('tpDoc' in c) && s?.nbs === '123012100' && !('ncm' in s), JSON.stringify({ tpDoc: c?.tpDoc, s }));
+  registrar(G, 'RG: Seletivo vai com base = valor do item e alíquota ad valorem', b?.impostoSeletivo?.cst === '000' && b.impostoSeletivo.cClassTrib === '000001' && b.impostoSeletivo.baseCalculo === 90 && b.aliquotasNominais?.impostoSeletivo?.adValorem === 10, JSON.stringify(b));
+
+  // c) 2026: sem alíquotas nominais
+  await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '100' }], { data: '2026-11-25' }));
+  ps = obs(await calcularNaTela()); c = ps[0]?.corpo;
+  registrar(G, 'RG 2026: não envia alíquotas nominais (a API proíbe antes de 2027)', c?.itens?.[0] && !('aliquotasNominais' in c.itens[0]), JSON.stringify(c?.itens?.[0]));
+
+  // d) Simples
+  await abrirCom(undefined);
+  await pagina.click('[data-modo="sn"]'); await esperarTela(); await espera(800);
+  await pagina.click('#btn-exemplo'); await esperarTela(); await espera(1200);
+  ps = obs(await calcularNaTela()); c = ps[0]?.corpo;
+  const i0 = c?.itens?.[0];
+  registrar(G, 'SN: tudo como texto; atividade e alíquotas do cabeçalho em cada item', c?.tpDoc === '55' && c.CRT === '1' && c.data === '2027-03-10' && i0?.cAtivSN === '01' && i0.pCBSSN === '0.62' && i0.pIBSSN === '0' && i0.baseCalculo === '1890.00' && i0.valorImpostoSeletivo === '0.00', JSON.stringify(c).slice(0, 400));
+  registrar(G, 'SN: não chama o endpoint clássico', !pedidos.some((p) => /regime-geral$/.test(p.url)), pedidos.map((p) => p.url).join(' '));
+
+  // e) item com erro de validação não gera pedido
+  await abrirCom(estadoRG([{ descricao: 'sem código', baseCalculo: '10' }]));
+  ps = obs(await calcularNaTela());
+  registrar(G, 'item sem código escolhido: nenhum pedido sai', ps.length === 0 && /corrigir/.test(await texto('#msg-acao')), await texto('#msg-acao'));
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
+// ================================================================== 3. respostas (tela = calculadora)
+// A API publica "1005.00"; a tela mostra "R$ 1.005,00".
+const centavosApi = (v) => Math.round(Number(v) * 100);
+const centavosTela = (v) => Math.round(Number(String(v).replace(/[R$\s.]/g, '').replace(',', '.')) * 100);
+async function tabelaTela() {
+  return pagina.$$eval('#resultado .relatorio table tr', (trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.innerText.split('\n')[0].trim())).filter((l) => l.length));
+}
+async function grupoRespostas() {
+  const G = 'respostas';
+  const N_RG = Number(process.env.N_RG || 20);
+  const N_SN = Number(process.env.N_SN || 12);
+  for (let k = 0; k < N_RG; k++) {
+    const n = 1 + Math.floor(aleatorio() * 6);
+    const itens = Array.from({ length: n }, () => ({ ...escolher(POOL_RG), baseCalculo: valorAleatorio() }));
+    const cab = escolher([{}, { aliqCbs: '9.25', aliqIbsUf: '0.1', aliqIbsMun: '0.08' }, { data: '2026-11-25' }]);
+    await abrirCom(estadoRG(itens, cab));
+    await calcularNaTela();
+    const api = respostas['/rg/calculadora/observabilidade/regime-geral'];
+    const linhas = await tabelaTela();
+    const corpo = linhas.slice(0, -1);
+    const total = linhas[linhas.length - 1];
+    let ok = !!api && corpo.length === n;
+    const difs = [];
+    (api?.objetos || []).forEach((o, i) => {
+      const g = o.tribCalc?.IBSCBS?.gIBSCBS;
+      const l = corpo[i] || [];
+      const esperado = [g?.vBC, g?.gCBS?.vCBS, g?.vIBS].map(centavosApi);
+      const tela = [l[1], l[2], l[3]].map(centavosTela);
+      if (esperado.join() !== tela.join()) { ok = false; difs.push(`item ${i + 1}: api ${esperado} tela ${tela}`); }
+      const carga = (esperado[0] ? ((esperado[1] + esperado[2]) / esperado[0]) * 100 : 0);
+      const cargaTela = Number(String(l[l.length - 1]).replace('%', '').replace(',', '.'));
+      if (esperado[0] && Math.abs(carga - cargaTela) > 0.005) { ok = false; difs.push(`carga item ${i + 1}: ${carga.toFixed(4)} tela ${cargaTela}`); }
+    });
+    const t = api?.total?.tribCalc?.IBSCBSTot;
+    const totApi = [t?.vBCIBSCBS, t?.gCBS?.vCBS, t?.gIBS?.vIBS].map(centavosApi);
+    const totTela = [total?.[1], total?.[2], total?.[3]].map(centavosTela);
+    if (totApi.join() !== totTela.join()) { ok = false; difs.push(`total api ${totApi} tela ${totTela}`); }
+    registrar(G, `RG aleatório #${k + 1} (${n} itens${cab.data ? ', 2026' : cab.aliqCbs ? ', alíquotas próprias' : ''})`, ok, difs.join(' | ') || JSON.stringify(api).slice(0, 300));
+  }
+  for (let k = 0; k < N_SN; k++) {
+    const n = 1 + Math.floor(aleatorio() * 4);
+    const itens = Array.from({ length: n }, () => ({ ...escolher(POOL_SN), baseCalculo: valorAleatorio() }));
+    const cab = { pCBSSN: escolher(['0,62', '2.75', '0,8125', '3']), pIBSSN: escolher(['0', '1,25', '0.33']) };
+    await abrirCom(estadoSN(itens, cab));
+    await calcularNaTela();
+    const api = respostas['/sn/calculadora/observabilidade/simples-nacional'];
+    const linhas = await tabelaTela();
+    const corpo = linhas.slice(0, -1);
+    const total = linhas[linhas.length - 1];
+    let ok = !!api && corpo.length === n;
+    const difs = [];
+    (api?.objetos || []).forEach((o, i) => {
+      const esperado = [o.tribCalc?.vRBSNitem, o.tribCalc?.vCBSSN, o.tribCalc?.vIBSSN].map(centavosApi);
+      const tela = [corpo[i]?.[1], corpo[i]?.[2], corpo[i]?.[3]].map(centavosTela);
+      if (esperado.join() !== tela.join()) { ok = false; difs.push(`item ${i + 1}: api ${esperado} tela ${tela}`); }
+    });
+    const totApi = [api?.total?.vRBSNtot, api?.total?.vCBSSNtot, api?.total?.vIBSSNtot].map(centavosApi);
+    const totTela = [total?.[1], total?.[2], total?.[3]].map(centavosTela);
+    if (totApi.join() !== totTela.join()) { ok = false; difs.push(`total api ${totApi} tela ${totTela}`); }
+    registrar(G, `SN aleatório #${k + 1} (${n} itens, CBS ${cab.pCBSSN}%, IBS ${cab.pIBSSN}%)`, ok, difs.join(' | ') || JSON.stringify(api).slice(0, 300));
+  }
+  // parcial: um item com tratamento errado
+  await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '100' }, { ncm: '62044200', cClassTrib: '200003', baseCalculo: '50' }, { ncm: '04061090', cClassTrib: '200003', baseCalculo: '30' }]));
+  await calcularNaTela();
+  const banner = await texto('#resultado');
+  const erroItem = await texto('#item-1 ul');
+  registrar(G, 'parcial: "2 de 3", total só dos válidos e erro em linguagem simples no item', /2 de 3 itens/.test(banner) && /Total R\$ 130,00/.test(banner) && /não vale para este produto/.test(erroItem) && /REG-011/.test(erroItem), `${banner.slice(0, 200)} || ${erroItem}`);
+  await pagina.click('#btn-validos'); await espera(2500);
+  registrar(G, 'parcial: "Calcular sem os itens com problema" refaz só com os válidos', /Resultado só com os itens válidos/.test(await texto('#resultado')) && obs(pedidos).at(-1)?.corpo?.itens?.length === 2, JSON.stringify(obs(pedidos).at(-1)?.corpo?.itens?.map((x) => x.ncm)));
+  await pagina.click('#btn-apresentar'); await espera(800);
+  const rel = await texto('#apresentacao');
+  registrar(G, 'relatório: cliente, totais e aviso legal', /Cliente Teste/.test(rel) && /Total R\$ 130,00/.test(rel) && /não substitui a análise/.test(rel), rel.slice(0, 200));
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
+// ================================================================== 4. ataques
+const XSS = '<img src=x onerror="window.__xss=1">';
+async function semXss() {
+  return pagina.evaluate(() => ({ executou: !!window.__xss, tags: document.querySelectorAll('img[src="x"], img[onerror]').length }));
+}
+async function grupoAtaques() {
+  const G = 'ataques';
+  // XSS em todos os campos de texto, no resultado e no relatório
+  await abrirCom(estadoRG([{ descricao: XSS, ncm: '84713012', baseCalculo: '100', cClassTrib: '000001' }], {}, { nome: XSS, cnpj: XSS, responsavel: XSS, obs: XSS }));
+  await calcularNaTela();
+  await pagina.click('#btn-apresentar'); await espera(800);
+  let x = await semXss();
+  registrar(G, 'XSS: cliente, CNPJ, responsável, recado e descrição aparecem como texto', !x.executou && x.tags === 0 && (await texto('#apresentacao')).includes('<img src=x'), JSON.stringify(x));
+  // XSS via XML importado e nome de arquivo
+  await abrirCom(undefined);
+  const xml = `<NFe><infNFe><emit><xNome>${XSS.replace(/</g, '&lt;')}</xNome><CRT>3</CRT></emit><ide><nNF>&lt;b&gt;1&lt;/b&gt;</nNF></ide><det><prod><xProd>&lt;img src=x onerror=window.__xss=1&gt;</xProd><NCM>84713012</NCM><vProd>10.00</vProd></prod></det></infNFe></NFe>`;
+  await pagina.evaluate(async (conteudo, nomeArq) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([conteudo], nomeArq, { type: 'text/xml' }));
+    const inp = document.querySelector('#arq-xml'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
+  }, xml, `<img src=x onerror=window.__xss=1>.xml`);
+  await espera(4000);
+  x = await semXss();
+  registrar(G, 'XSS: emitente, número, produto e nome do arquivo de XML', !x.executou && x.tags === 0 && /Importei/.test(await texto('#msg-import')), `${JSON.stringify(x)} ${await texto('#msg-import')}`);
+
+  // localStorage corrompido ou adulterado
+  const lixos = [
+    ['JSON quebrado', '{"modo":'],
+    ['null', 'null'],
+    ['array', '[]'],
+    ['tipos errados', '{"modo":5,"rg":"x","sn":[1,2],"cliente":7}'],
+    ['itens nulos e estranhos', JSON.stringify({ modo: 'rg', rg: { cab: { data: '2027-03-10' }, itens: [null, 1, 'x', { ncm: { a: 1 }, baseCalculo: ['1'] }] }, sn: {} })],
+    ['modo com HTML', JSON.stringify({ modo: XSS, rg: { itens: [] }, sn: {} })],
+    ['texto gigante', JSON.stringify({ modo: 'rg', cliente: { nome: 'x'.repeat(2_000_000) }, rg: { itens: [{ descricao: 'y'.repeat(500_000) }] }, sn: {} })],
+    ['__proto__', '{"__proto__":{"poluido":1},"modo":"rg","rg":{"cab":{"__proto__":{"x":1}},"itens":[{"__proto__":{"ncm":"84713012"}}]},"sn":{}}'],
+    ['2000 itens', JSON.stringify({ modo: 'rg', rg: { itens: Array(2000).fill({ ncm: '84713012', baseCalculo: '1' }) }, sn: {} })],
+  ];
+  for (const [nome, valor] of lixos) {
+    await abrirCom(valor);
+    const n = await pagina.$$eval('#itens article', (a) => a.length);
+    const nome1 = await pagina.$eval('#cli-nome', (e) => e.value.length).catch(() => -1);
+    const poluido = await pagina.evaluate(() => ({}).poluido !== undefined);
+    x = await semXss();
+    registrar(G, `localStorage ${nome}: a tela abre normalmente`, n >= 1 && n <= 1000 && nome1 >= 0 && nome1 <= 120 && !poluido && !x.executou && !errosJs.length, `itens=${n} nome=${nome1} poluido=${poluido} erros=${errosJs.join(' | ')}`);
+  }
+
+  // valores inválidos: nenhum pedido sai e a mensagem explica
+  for (const v of ['-5', 'abc', '1e5', '12345678901234', '1,2,3', '', '   ', '0,001']) {
+    await abrirCom(estadoRG([{ descricao: 'Notebook', ncm: '84713012', baseCalculo: v }]));
+    const ps = obs(await calcularNaTela());
+    registrar(G, `valor "${v}": barrado na tela, sem chamar a calculadora`, ps.length === 0 && /valor/i.test(await texto('#item-0 ul')), `${ps.length} pedidos | ${await texto('#item-0 ul')}`);
+  }
+  for (const [campo, v] of [['aliqCbs', '-1'], ['aliqCbs', '8,8,8'], ['aliqCbs', '1000'], ['aliqIbsUf', 'x']]) {
+    await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '10' }], { [campo]: v }));
+    const ps = obs(await calcularNaTela());
+    registrar(G, `alíquota padrão ${campo}="${v}": barrada`, ps.length === 0, `${ps.length} pedidos | ${await texto('#msg-acao')}`);
+  }
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '10' }], { pCBSSN: '' }));
+  registrar(G, 'Simples sem alíquota efetiva: barrado', obs(await calcularNaTela()).length === 0, await texto('#cabecalho'));
+  await abrirCom(estadoSN([{ nbs: '126021000', baseCalculo: '10' }]));
+  registrar(G, 'Simples com serviço: barrado com explicação', obs(await calcularNaTela()).length === 0 && /não calcula serviços/.test(await texto('#item-0 ul')), await texto('#item-0 ul'));
+  await abrirCom(estadoRG([{ ncm: '22030000', baseCalculo: '10', temIS: true }]));
+  registrar(G, 'Seletivo sem alíquota: barrado com explicação', obs(await calcularNaTela()).length === 0 && /Seletivo/.test(await texto('#item-0 ul')), await texto('#item-0 ul'));
+  await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '10', cClassTrib: '12ab' }]));
+  registrar(G, 'código de tratamento manual inválido: barrado', obs(await calcularNaTela()).length === 0 && /6 dígitos/.test(await texto('#item-0 ul')), await texto('#item-0 ul'));
+
+  // XML malicioso / errado pela tela
+  await abrirCom(undefined);
+  const importar = (arquivos) => pagina.evaluate(async (lista) => {
+    const dt = new DataTransfer();
+    for (const [nome, conteudo, repetir] of lista) dt.items.add(new File([repetir ? conteudo.repeat(repetir) : conteudo], nome, { type: 'text/xml' }));
+    const inp = document.querySelector('#arq-xml'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
+  }, arquivos);
+  const t0 = Date.now();
+  await importar([['bomba.xml', '<?xml version="1.0"?><!DOCTYPE l [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;"><!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;"><!ENTITY d "&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;"><!ENTITY e "&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;"><!ENTITY f "&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;"><!ENTITY g "&f;&f;&f;&f;&f;&f;&f;&f;&f;&f;"><!ENTITY h "&g;&g;&g;&g;&g;&g;&g;&g;&g;&g;"><!ENTITY i "&h;&h;&h;&h;&h;&h;&h;&h;&h;&h;">]><NFe><infNFe><det><prod><xProd>&i;</xProd></prod></det></infNFe></NFe>'],
+    ['grande.xml', '<!-- ' + 'x'.repeat(1024) + ' -->', 6000], ['planilha.xml', 'não sou xml'], ['foto.png', 'PNG']]);
+  await pagina.waitForFunction(() => /Nenhuma nota|Importei/.test(document.querySelector('#msg-import').innerText), { timeout: 20000 }).catch(() => null);
+  const msg = await texto('#msg-import');
+  registrar(G, 'XML: bomba de entidades, arquivo de 6 MB e lixo são recusados rápido, com motivo', Date.now() - t0 < 15000 && /DOCTYPE/.test(msg) && /grande demais/.test(msg) && /não é um XML válido/.test(msg) && (await pagina.$$eval('#itens article', (a) => a.length)) === 1, `${Date.now() - t0} ms | ${msg}`);
+
+  // colagem gigante
+  await abrirCom(undefined);
+  await pagina.click('#btn-colar');
+  await pagina.$eval('#txt-colar', (e) => { e.value = 'Arroz\t10063021\t10,00\n'.repeat(1500); });
+  const t1 = Date.now();
+  await pagina.click('#btn-colar-ok');
+  await pagina.waitForFunction(() => /Adicionei/.test(document.querySelector('#msg-import').innerText), { timeout: 120000 }).catch(() => null);
+  const nCol = await pagina.$$eval('#itens article', (a) => a.length);
+  registrar(G, 'colagem de 1500 linhas: entram 1000, com aviso, sem travar', nCol === 1000 && /limite de 1000/.test(await texto('#msg-import')), `${nCol} itens em ${Date.now() - t1} ms | ${await texto('#msg-import')}`);
+
+  // Ctrl+Enter repetido: um cálculo só
+  await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '100' }]));
+  const antes = pedidos.length;
+  await pagina.focus('#cli-nome');
+  for (let k = 0; k < 6; k++) { await pagina.keyboard.down('Control'); await pagina.keyboard.press('Enter'); await pagina.keyboard.up('Control'); }
+  await espera(3000);
+  registrar(G, 'Ctrl+Enter 6 vezes seguidas: um cálculo só', obs(pedidos.slice(antes)).length === 1, `${obs(pedidos.slice(antes)).length} pedidos`);
+
+  // calculadora fora do ar
+  interceptar = (req) => (/observabilidade\/regime-geral$/.test(req.url()) ? 'abortar' : undefined);
+  await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '100' }]));
+  await calcularNaTela();
+  registrar(G, 'calculadora fora do ar: mensagem clara e botão volta a funcionar', /Não foi possível falar com a calculadora/.test(await texto('#msg-acao')) && !(await pagina.$eval('#btn-calcular', (b) => b.disabled)), await texto('#msg-acao'));
+  interceptar = (req) => (/observabilidade\/regime-geral$/.test(req.url()) ? { status: 502, contentType: 'text/html', body: '<html>Bad Gateway</html>' } : undefined);
+  await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '100' }]));
+  await calcularNaTela();
+  registrar(G, 'resposta HTML 502 (nginx): mensagem, sem quebrar', /502/.test(await texto('#msg-acao')) && !errosJs.length, `${await texto('#msg-acao')} | ${errosJs.join(' | ')}`);
+  // limite de pedidos: 429 duas vezes e depois responde
+  let vezes = 0;
+  interceptar = (req) => (/observabilidade\/regime-geral$/.test(req.url()) && vezes++ < 2 ? { status: 429, contentType: 'application/json', body: '{}' } : undefined);
+  await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '100' }]));
+  await calcularNaTela();
+  registrar(G, '429 (limite de pedidos): a tela espera e tenta de novo sozinha', /Pronto!/.test(await texto('#resultado')), `${vezes} tentativas | ${await texto('#msg-acao')}`);
+  // índice de produtos não carrega e depois volta
+  let falhar = true;
+  interceptar = (req) => (falhar && /produtos\.json/.test(req.url()) ? 'abortar' : undefined);
+  await abrirCom(undefined);
+  await pagina.type('#busca-0', 'queijo'); await espera(1500);
+  const m1 = await texto('#sug-0');
+  falhar = false;
+  await pagina.type('#busca-0', ' coalho'); await espera(2000);
+  const m2 = await texto('#sug-0');
+  registrar(G, 'lista de produtos falha e depois volta: avisa e se recupera sem recarregar', /Não consegui carregar/.test(m1) && /0406\.10\.90/.test(m2), `${m1} || ${m2.slice(0, 80)}`);
+  // base oficial indisponível na importação: usa o valor da nota e avisa
+  interceptar = (req) => (/base-calculo/.test(req.url()) ? 'abortar' : undefined);
+  await abrirCom(undefined);
+  await importar([['nota.xml', '<NFe><infNFe><emit><CRT>3</CRT></emit><det><prod><xProd>NOTE</xProd><NCM>84713012</NCM><vProd>100.00</vProd></prod><imposto><ICMS><ICMS00><vICMS>18.00</vICMS></ICMS00></ICMS></imposto></det></infNFe></NFe>']]);
+  await pagina.waitForFunction(() => /Importei/.test(document.querySelector('#msg-import').innerText), { timeout: 20000 }).catch(() => null);
+  registrar(G, 'base oficial fora do ar na importação: usa o valor da nota e diz isso', /não calculou a base/.test(await texto('#item-0')) && (await pagina.$eval('#valor-0', (e) => e.value)) === '100,00', await texto('#item-0'));
+  interceptar = null;
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
+// ================================================================== 5. HTTP
+async function grupoHttp() {
+  const G = 'http';
+  const r = await fetch(`${BASE}/`);
+  const h = (k) => r.headers.get(k) || '';
+  registrar(G, 'CSP só permite scripts do próprio site', /script-src 'self'/.test(h('content-security-policy')) && !/unsafe-inline/.test(h('content-security-policy').split(';').find((p) => p.includes('script-src')) || ''), h('content-security-policy'));
+  registrar(G, 'nosniff, DENY de iframe, no-referrer', h('x-content-type-options') === 'nosniff' && h('x-frame-options') === 'DENY' && h('referrer-policy') === 'no-referrer', [h('x-content-type-options'), h('x-frame-options'), h('referrer-policy')].join(' | '));
+  registrar(G, 'servidor não revela versão', !/\d/.test(h('server')), h('server'));
+  const st = async (p, o) => (await fetch(BASE + p, o)).status;
+  for (const p of ['/rg/api-docs', '/rg/swagger-ui.html', '/rg/swagger-ui/index.html', '/sn/api-docs', '/rg/v3/api-docs', '/rg/actuator', '/rg/calculadora/dados-abertos/../../api-docs',
+    '/rg/calculadora/dados-abertos/%2e%2e/%2e%2e/api-docs', '/.env', '/.git/config', '/rg/calculadora/pedagio']) {
+    registrar(G, `fechado: ${p}`, [400, 404].includes(await st(p)), String(await st(p)));
+  }
+  // TRACE: o fetch do Node não envia; o nginx recusa (405) pela mesma regra dos outros métodos.
+  for (const m of ['PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
+    const s = await st('/rg/calculadora/regime-geral', { method: m });
+    registrar(G, `método ${m} recusado`, s === 405, String(s));
+  }
+  registrar(G, 'GET numa rota de cálculo: 404', (await st('/rg/calculadora/observabilidade/regime-geral')) === 404, '');
+  registrar(G, 'rotas usadas pela tela continuam abertas', (await st('/rg/calculadora/dados-abertos/ufs')) === 200 && (await st('/sn/calculadora/simples-nacional/atividades?data=2027-01-15')) === 200 && (await st('/assets/data/produtos.json')) === 200, '');
+  const OBS = `${BASE}/rg/calculadora/observabilidade/regime-geral`;
+  const post = (corpo) => fetch(OBS, { method: 'POST', headers: { 'content-type': 'application/json' }, body: corpo });
+  const amp = await post(JSON.stringify({ itens: Array(900000).fill(null) }));
+  const ampTxt = await amp.text();
+  registrar(G, 'amplificação (900 mil itens vazios): 413 GW-007 pequeno', amp.status === 413 && ampTxt.length < 1000 && /GW-007/.test(ampTxt), `${amp.status} ${ampTxt.length} bytes`);
+  const grande = await post('{"itens":[' + '"x",'.repeat(2_000_000) + '"x"]}');
+  registrar(G, 'corpo de 8 MB: recusado com 413', grande.status === 413, String(grande.status));
+  const fundo = await post('{"itens":[{"ncm":"84713012","a":' + '['.repeat(100000) + ']'.repeat(100000) + '}]}');
+  registrar(G, 'JSON aninhado 100 mil níveis: 4xx, gateway de pé', fundo.status >= 400 && fundo.status < 500 && (await st('/rg/calculadora/dados-abertos/ufs')) === 200, String(fundo.status));
+  // limite de pedidos por IP (por último: deixa o IP "quente" por um instante)
+  const rajada = await Promise.all(Array.from({ length: 700 }, () => post('{"itens":[null]}').then((x) => x.status).catch(() => 0)));
+  const n429 = rajada.filter((s) => s === 429).length;
+  await espera(8000);
+  const depois = await post(JSON.stringify({ id: 'x', versao: '1.0.0', dhFatoGerador: '2027-01-15T10:00:00-03:00', municipio: 2402006, uf: 'RN', itens: [{ numero: 1, ncm: '84713012', cst: '000', cClassTrib: '000001', baseCalculo: 10, aliquotasNominais: { cbs: 8.8, ibsEstadual: 0.05, ibsMunicipal: 0.05 } }] }));
+  registrar(G, 'rajada de 700 cálculos: excesso recebe 429 e o serviço segue normal depois', n429 > 0 && rajada.every((s) => [200, 429].includes(s)) && depois.status === 200, `429=${n429} outros=${[...new Set(rajada)].join(',')} depois=${depois.status}`);
+}
+
+// ------------------------------------------------------------------ execução
+const inicio = Date.now();
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp };
+for (const g of GRUPOS) {
+  if (!mapa[g]) continue;
+  try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }
+}
+await nav.close();
+
+console.log('');
+for (const g of GRUPOS) {
+  const rs = resultados.filter((r) => r.grupo === g);
+  if (!rs.length) continue;
+  const f = rs.filter((r) => !r.ok).length;
+  console.log(`${f ? '✗' : '✓'} ${g.padEnd(12)} ${rs.length - f} ok, ${f} falha(s)`);
+}
+const falhas = resultados.filter((r) => !r.ok).length;
+console.log(`\nTotal: ${resultados.length} casos, ${falhas} falha(s), ${((Date.now() - inicio) / 1000).toFixed(1)} s (semente ${SEMENTE})`);
+process.exit(falhas ? 1 : 0);

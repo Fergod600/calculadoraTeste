@@ -1,0 +1,1062 @@
+// Simulador da Reforma Tributária — edição Conser Contabilidade.
+// Uma tela só: rápida para quem está começando e completa para o contador
+// (ajustes finos ficam em "Mais opções", sem trocar de modo).
+import {
+  API, chamar, infoEstado, interpretar, payloadRG, payloadSN, validarItemRG, validarItemSN,
+  resumoItemRG, resumoItemSN, totaisRG, totaisSN, ponteiroParaCampo,
+} from './mapeamento.js';
+import { buscar, acharPorCodigo, carregarIndice, formatarCodigo, rotuloIndice, tratamentosPara } from './busca.js';
+import { esc, aliqBR, relatorioRG, relatorioSN, htmlApresentacao } from './relatorio.js';
+import { lerNFe, baseOficial, receitaSimples, lerColagem, LIMITES } from './importar.js';
+import { valorBR, valorTela, resumir, texto } from './formato.js';
+
+// ============================================================ estado
+const hoje = new Date().toISOString().slice(0, 10);
+const CHAVE = 'conser-simulador-rtc'; // localStorage
+const UFS = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
+
+// Alíquotas nominais usadas a partir de 2027 (a API exige). Valores do exemplo oficial da calculadora.
+const ALIQ_PADRAO = { aliqCbs: '8.8', aliqIbsUf: '0.05', aliqIbsMun: '0.05' };
+// Simulação padrão: 2027, primeiro ano em que a CBS vale de verdade.
+const DATA_PADRAO = hoje >= '2027-01-01' ? hoje : '2027-01-15';
+
+/**
+ * Um item serve aos dois regimes. Campos vazios usam o padrão da operação.
+ * descricao só aparece na tela e no relatório; não vai para as APIs.
+ */
+const itemVazio = () => ({
+  descricao: '', ncm: '', nbs: '', cClassTrib: '000001', baseCalculo: '', quantidade: '', unidade: '',
+  temIS: false, aliqIS: '', aliqISAdRem: '', valorIS: '',   // Imposto Seletivo (regular: alíquotas; Simples: valor já calculado)
+  aliqCbs: '', aliqIbsUf: '', aliqIbsMun: '',                // regular: alíquotas diferentes do padrão
+  cAtivSN: '', pCBSSN: '', pIBSSN: '',                       // Simples: atividade/alíquotas diferentes do padrão
+  origemBase: '',                                             // texto explicando a base (itens importados de XML)
+});
+
+const estadoInicial = () => ({
+  modo: 'rg',
+  cliente: { nome: '', cnpj: '', responsavel: '', obs: '' },
+  rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO }, itens: [itemVazio()] },
+  sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '' }, itens: [itemVazio()] },
+});
+
+/**
+ * Completa um estado salvo (inclusive de versões anteriores da tela). O localStorage pode estar
+ * corrompido ou ter sido editado à mão: só campos conhecidos passam, sempre como texto e com
+ * tamanho máximo, e listas são limitadas. Nada de lá é confiável.
+ */
+const MAX_ITENS_TELA = 1000;
+function normalizar(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+  const base = estadoInicial();
+  const obj = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
+  const campos = (modelo, origem, max = 200) => {
+    const o = obj(origem);
+    const r = { ...modelo };
+    for (const k of Object.keys(modelo)) {
+      if (typeof modelo[k] === 'boolean') r[k] = o[k] === true;
+      else if (k in o) r[k] = texto(o[k], k === 'obs' ? 600 : max);
+    }
+    return r;
+  };
+  const item = (it) => {
+    const o = obj(it);
+    const n = campos(itemVazio(), o, 120);
+    if (o.usaIS === true) { n.temIS = true; n.aliqIS = n.aliqIS || texto(o.isAdValorem, 20); n.aliqISAdRem = n.aliqISAdRem || texto(o.isAdRem, 20); }
+    return n;
+  };
+  const lista = (l) => (Array.isArray(l) && l.length ? l.slice(0, MAX_ITENS_TELA).map(item) : [itemVazio()]);
+  const rg = obj(s.rg);
+  const sn = obj(s.sn);
+  return {
+    modo: s.modo === 'sn' ? 'sn' : 'rg',
+    cliente: campos(base.cliente, s.cliente, 120),
+    rg: { cab: campos(base.rg.cab, rg.cab, 20), itens: lista(rg.itens) },
+    sn: { cab: campos(base.sn.cab, sn.cab, 20), itens: lista(sn.itens) },
+  };
+}
+
+function salvar() { try { localStorage.setItem(CHAVE, JSON.stringify(S)); } catch { /* sem storage */ } }
+function carregar() { try { return JSON.parse(localStorage.getItem(CHAVE)); } catch { return null; } }
+
+let S = normalizar(carregar()) || estadoInicial();
+let resultado = null;          // último cálculo
+let resultadoClassico = null;  // resposta de POST /regime-geral (para gerar XML)
+let errosLocais = {};          // { "i:campo" | "cab:campo": mensagem }
+const cache = { csts: {}, atividades: {}, municipios: {} };
+const abertos = new Set();     // <details data-lembrar> abertos (sobrevivem ao redesenho)
+
+const $ = (s) => document.querySelector(s);
+const cur = () => S[S.modo];
+const ano = () => Number(String(cur().cab.data).slice(0, 4));
+const vazio = (v) => String(v ?? '').trim() === '';
+const tipoItem = (it) => (it.ncm ? 'produto' : it.nbs ? 'servico' : null);
+const codigoItem = (it) => it.ncm || it.nbs || '';
+const moeda = (v) => (v === undefined || v === null || v === '' ? '—' : Number.isFinite(Number(v)) ? valorTela(v) : esc(v));
+const pct = (v) => (v === undefined || v === null ? '—' : `${esc(v)}%`);
+
+/** Itens no formato que mapeamento.js (payloadRG/payloadSN) espera. */
+function itensParaApi(itens) {
+  const c = cur().cab;
+  const pad = (v, p) => (vazio(v) ? p : v);
+  if (S.modo === 'sn') {
+    return itens.map((it) => ({
+      ...it,
+      baseCalculo: valorBR(it.baseCalculo),
+      cAtivSN: pad(it.cAtivSN, c.cAtivSN),
+      pCBSSN: pad(it.pCBSSN, c.pCBSSN),
+      pIBSSN: pad(it.pIBSSN, c.pIBSSN),
+      valorImpostoSeletivo: it.temIS ? valorBR(it.valorIS) || '0.00' : '0.00',
+    }));
+  }
+  return itens.map((it) => ({
+    ...it,
+    baseCalculo: valorBR(it.baseCalculo),
+    cst: /^\d{6}$/.test(it.cClassTrib || '') ? it.cClassTrib.slice(0, 3) : '',
+    aliqCbs: pad(it.aliqCbs, c.aliqCbs),
+    aliqIbsUf: pad(it.aliqIbsUf, c.aliqIbsUf),
+    aliqIbsMun: pad(it.aliqIbsMun, c.aliqIbsMun),
+    // Imposto Seletivo: a base do IS é o valor do item; a calculadora soma o IS na base da CBS/IBS.
+    usaIS: !!it.temIS,
+    isCst: '000', isCClassTrib: '000001', isBase: valorBR(it.baseCalculo), isImposto: '',
+    isAdValorem: it.aliqIS, isAdRem: it.aliqISAdRem,
+  }));
+}
+
+// ============================================================ dados abertos
+async function carregarCsts(data) {
+  if (cache.csts[data]) return cache.csts[data];
+  const r = await chamar(`${API.rg}/dados-abertos/situacoes-tributarias/cbs-ibs?data=${data}`).catch(() => null);
+  cache.csts[data] = r?.ok && Array.isArray(r.corpo) ? r.corpo : [];
+  return cache.csts[data];
+}
+async function carregarAtividades(data, tpDoc) {
+  const k = `${data}|${tpDoc}`;
+  if (cache.atividades[k]) return cache.atividades[k];
+  const q = new URLSearchParams({ data });
+  if (tpDoc) q.set('tpDoc', tpDoc);
+  const r = await chamar(`${API.sn}/simples-nacional/atividades?${q}`).catch(() => null);
+  cache.atividades[k] = r?.ok && Array.isArray(r.corpo) ? r.corpo : [];
+  return cache.atividades[k];
+}
+async function carregarMunicipios(uf) {
+  if (cache.municipios[uf]) return cache.municipios[uf];
+  const r = await chamar(`${API.rg}/dados-abertos/ufs/municipios?siglaUf=${uf}`).catch(() => null);
+  cache.municipios[uf] = r?.ok && Array.isArray(r.corpo) ? r.corpo : [];
+  return cache.municipios[uf];
+}
+const codMun = (m) => m.codigo ?? m.codigoIbge ?? m.id;
+const nomeMun = (m) => m.nome ?? m.descricao ?? m.nomeMunicipio ?? codMun(m);
+
+/** Lista de cClassTrib para o campo "código manual" (datalist). */
+function montarDatalist(csts) {
+  $('#dl-cclasstrib-todos').innerHTML = csts.flatMap((c) => (c.classificacoesTributarias || [])
+    .map((ct) => `<option value="${esc(ct.codigo)}">${esc(resumir(ct.descricao, 90))}</option>`)).join('');
+}
+
+// ============================================================ render: cliente e regime
+function renderCliente() {
+  const c = S.cliente;
+  const f = (k, rotulo, attrs = '', col = '') => `<div class="${col}"><label class="rotulo" for="cli-${k}">${rotulo}</label><input id="cli-${k}" data-cli="${k}" class="campo" value="${esc(c[k])}" ${attrs}></div>`;
+  $('#cliente').innerHTML = [
+    f('nome', 'Empresa / cliente', 'maxlength="90" placeholder="Ex.: Mercadinho Bom Preço"', 'md:col-span-2'),
+    f('cnpj', 'CNPJ (opcional)', 'maxlength="18" inputmode="numeric" placeholder="00.000.000/0000-00"'),
+    f('responsavel', 'Responsável na Conser', 'maxlength="60" placeholder="Seu nome"'),
+  ].join('');
+}
+
+const TEXTO_REGIME = {
+  rg: ['Lucro Presumido ou Lucro Real', 'Empresa fora do Simples (regime regular)'],
+  sn: ['Simples Nacional', 'Empresa optante pelo Simples'],
+};
+function renderAbas() {
+  document.querySelectorAll('.aba').forEach((b) => {
+    const ativo = b.dataset.modo === S.modo;
+    const [titulo, sub] = TEXTO_REGIME[b.dataset.modo];
+    b.className = `aba flex items-center gap-3 rounded border-2 px-3 py-2.5 text-left transition-colors ${ativo ? 'border-navy-700 bg-navy-50' : 'border-slate-200 bg-white hover:border-navy-300'}`;
+    b.innerHTML = `<span class="flex h-4 w-4 flex-none items-center justify-center rounded-full border-2 ${ativo ? 'border-navy-700' : 'border-slate-400'}">${ativo ? '<span class="h-2 w-2 rounded-full bg-navy-700"></span>' : ''}</span>
+      <span><span class="block text-sm font-semibold text-navy-900">${titulo}</span><span class="block text-xs text-slate-500">${sub}</span></span>`;
+    b.setAttribute('aria-selected', ativo);
+  });
+}
+
+// ============================================================ render: operação
+function campoCab(k, rotulo, html, col = '') {
+  const err = errosLocais[`cab:${k}`];
+  return `<div class="${col}"><label class="rotulo" for="cab-${k}">${rotulo}</label>${html.replace('class="campo"', `class="campo${err ? ' campo-erro' : ''}"`)}${err ? `<p class="mt-1 text-xs text-red-700">${esc(err)}</p>` : ''}</div>`;
+}
+const inp = (k, v, attrs = '') => `<input id="cab-${k}" data-cab="${k}" class="campo" value="${esc(v)}" ${attrs}>`;
+const sel = (k, v, ops) => `<select id="cab-${k}" data-cab="${k}" class="campo">${ops.map(([val, t]) => `<option value="${esc(val)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+const OPS_ENTE = [['', 'Não é venda para o governo'], ['1', 'União'], ['2', 'Estado'], ['3', 'Distrito Federal'], ['4', 'Município']];
+const OPS_DESTINO = [['55', 'Outra empresa (nota fiscal NF-e)'], ['65', 'Consumidor final (cupom NFC-e)']];
+const ANOS = [2026, 2027, 2028];
+function campoAno(c) {
+  const a = Number(String(c.data).slice(0, 4));
+  const anos = ANOS.includes(a) ? ANOS : [...ANOS, a].sort();
+  return `<select id="cab-ano" data-ano class="campo">${anos.map((y) => `<option value="${y}" ${y === a ? 'selected' : ''}>${y}${y === 2026 ? ' (ano de teste)' : ''}</option>`).join('')}</select>`;
+}
+const detalhes = (id, resumo, corpo, classe = '') => `
+  <details data-lembrar="${id}" class="${classe}" ${abertos.has(id) ? 'open' : ''}>
+    <summary class="cursor-pointer select-none text-xs font-medium text-copper-700">${resumo}</summary>
+    <div class="mt-2">${corpo}</div>
+  </details>`;
+
+// Situação da empresa no Simples (CRT e regime do IBS/CBS juntos, em linguagem do dia a dia)
+const SITUACAO_SN = [['1|', 'Simples Nacional (CRT 1)'], ['2|', 'Excesso de sublimite (CRT 2)'], ['3|2', 'Recolhe CBS/IBS por fora do Simples (CRT 3)']];
+
+async function renderCabecalho() {
+  const c = cur().cab;
+  const comAliq = ano() >= 2027;
+  let html;
+  if (S.modo === 'rg') {
+    const muns = await carregarMunicipios(c.uf);
+    const campoMun = muns.length
+      ? sel('municipio', c.municipio, muns.map((m) => [codMun(m), nomeMun(m)]))
+      : inp('municipio', c.municipio, 'inputmode="numeric" placeholder="Código IBGE"');
+    html = [
+      campoCab('ano', 'Ano da venda', campoAno(c)),
+      campoCab('uf', 'Estado', sel('uf', c.uf, UFS.map((u) => [u, u]))),
+      campoCab('municipio', 'Cidade da empresa', campoMun, 'col-span-2'),
+      campoCab('tpDoc', 'Para quem a empresa vende?', sel('tpDoc', c.tpDoc, OPS_DESTINO), 'col-span-2'),
+      `<div class="col-span-2 md:col-span-6">${detalhes('op-mais', `Mais opções da operação ${comAliq ? `<span class="font-normal text-slate-500">· alíquotas: CBS ${aliqBR(c.aliqCbs)}%, IBS ${aliqBR(c.aliqIbsUf)}% + ${aliqBR(c.aliqIbsMun)}%</span>` : ''}`, `
+        <div class="grid grid-cols-2 gap-3 rounded border border-slate-200 p-3 md:grid-cols-6">
+          ${campoCab('data', 'Data exata da venda', inp('data', c.data, 'type="date"'))}
+          ${campoCab('tpEnteGov', 'Venda para o governo?', sel('tpEnteGov', c.tpEnteGov, OPS_ENTE))}
+          ${comAliq ? `
+            ${campoCab('aliqCbs', 'CBS padrão (%)', inp('aliqCbs', c.aliqCbs, 'inputmode="decimal"'))}
+            ${campoCab('aliqIbsUf', 'IBS estadual padrão (%)', inp('aliqIbsUf', c.aliqIbsUf, 'inputmode="decimal"'))}
+            ${campoCab('aliqIbsMun', 'IBS municipal padrão (%)', inp('aliqIbsMun', c.aliqIbsMun, 'inputmode="decimal"'))}` : ''}
+        </div>`)}</div>`,
+    ].join('');
+    $('#dica-cabecalho').textContent = comAliq
+      ? 'A partir de 2027 a CBS passa a valer de verdade. Como as alíquotas oficiais ainda não saíram, a simulação usa as de "Mais opções" (iguais ao exemplo oficial da Receita).'
+      : '2026 é o ano de teste da reforma: a calculadora usa as alíquotas oficiais de teste (CBS de 0,9% e IBS de 0,1%).';
+  } else {
+    const atividades = await carregarAtividades(c.data, c.tpDoc);
+    const opsAtiv = [['', 'Escolha a atividade…'], ...atividades.map((a) => [a.codigo, `${a.codigo} · ${resumir(a.descricao, 85)}${a.rotuloCurtoAnexo ? ` (Anexo ${a.rotuloCurtoAnexo})` : ''}`])];
+    const situacao = `${c.CRT}|${c.tpRegimeIBSCBS || ''}`;
+    html = [
+      campoCab('ano', 'Ano da venda', campoAno(c)),
+      campoCab('tpDoc', 'Para quem a empresa vende?', sel('tpDoc', c.tpDoc, OPS_DESTINO), 'col-span-2'),
+      campoCab('cAtivSN', 'Atividade no Simples', sel('cAtivSN', c.cAtivSN, opsAtiv), 'col-span-2 md:col-span-3'),
+      campoCab('pCBSSN', 'Alíquota efetiva da CBS no DAS (%)',
+        `${inp('pCBSSN', c.pCBSSN, 'inputmode="decimal" placeholder="Ex.: 0,62"')}<span class="ajuda">Do extrato do PGDAS-D, conforme anexo e faixa.</span>`, 'col-span-2 md:col-span-3'),
+      campoCab('pIBSSN', 'Alíquota efetiva do IBS no DAS (%)',
+        `${inp('pIBSSN', c.pIBSSN, 'inputmode="decimal" placeholder="Ex.: 0"')}<span class="ajuda">Também do PGDAS-D. Pode ser 0.</span>`, 'col-span-2 md:col-span-3'),
+      `<div class="col-span-2 md:col-span-6">${detalhes('op-mais', 'Mais opções da operação', `
+        <div class="grid grid-cols-2 gap-3 rounded border border-slate-200 p-3 md:grid-cols-6">
+          ${campoCab('data', 'Data exata da venda', inp('data', c.data, 'type="date"'))}
+          <div class="col-span-2">${campoCab('situacao', 'Situação da empresa', `<select id="cab-situacao" data-situacao class="campo">${SITUACAO_SN.map(([v, t]) => `<option value="${v}" ${v === situacao ? 'selected' : ''}>${t}</option>`).join('')}</select>`)}</div>
+          <div class="col-span-2">${campoCab('tpEnteGov', 'Venda para o governo?', sel('tpEnteGov', c.tpEnteGov, OPS_ENTE))}</div>
+        </div>`)}</div>`,
+    ].join('');
+    $('#dica-cabecalho').textContent = 'A atividade e as alíquotas efetivas valem para todos os itens. Se algum item for diferente, ajuste em "Mais opções" do próprio item.';
+  }
+  $('#cabecalho').innerHTML = html;
+}
+
+// ============================================================ render: itens
+const temIS = new Set(); // NCMs com Imposto Seletivo vistos na tela
+
+function errosDoItem(i) {
+  return Object.entries(errosLocais).filter(([k]) => k.startsWith(`${i}:`)).map(([, v]) => v);
+}
+const campoItem = (i, k, rotulo, v, attrs = '', col = '') => {
+  const err = errosLocais[`${i}:${k}`];
+  return `<div class="${col}"><label class="rotulo" for="it-${i}-${k}">${rotulo}</label><input id="it-${i}-${k}" data-i="${i}" data-k="${k}" value="${esc(v)}" class="campo${err ? ' campo-erro' : ''}" ${attrs}></div>`;
+};
+
+function seloItem(i) {
+  if (!resultado || resultado.modo !== S.modo) return '';
+  const r = resultado.porOriginal?.[i];
+  if (!r) return resultado.soValidos ? '<span class="selo bg-slate-100 text-slate-500">fora do recálculo</span>' : '';
+  const e = infoEstado(r.estado);
+  return `<span class="selo ${e.cor}">${esc(e.rotulo)}</span>`;
+}
+
+async function blocoTratamento(i, it) {
+  let t;
+  try { t = await tratamentosPara(tipoItem(it), codigoItem(it), cur().cab.data); } catch { t = null; }
+  if (!t) return '<p class="mt-2 text-xs text-red-700">Não consegui consultar a lista oficial agora. Dá para calcular mesmo assim.</p>';
+  const { opcoes, condicionais } = t;
+  const conhecidas = [...opcoes, ...condicionais];
+  const extra = conhecidas.some((o) => o.cClassTrib === it.cClassTrib) ? []
+    : [{ cClassTrib: it.cClassTrib, rotulo: 'Código informado manualmente', detalhe: tratamentoTexto(it.cClassTrib) || 'ver "Mais opções"' }];
+  const reducoes = opcoes.length - 1;
+  const nota = reducoes === 0
+    ? 'Pela lista oficial, este item não tem redução: paga a alíquota cheia.'
+    : reducoes === 1 ? 'Este item está na lista oficial de benefícios. Já deixei marcado.'
+      : 'Este item aparece em mais de uma lista oficial. Deixei marcada a de maior redução; confirme.';
+  const opcao = (o) => `
+    <label class="opcao-trat">
+      <input type="radio" class="mt-1" name="trat-${i}" data-trat="${i}" value="${esc(o.cClassTrib)}" ${o.cClassTrib === it.cClassTrib ? 'checked' : ''}>
+      <span><b class="font-medium text-navy-900">${esc(o.rotulo)}</b> <span class="text-slate-500">· ${esc(o.detalhe)}</span> <span class="font-mono text-[11px] text-slate-400">${esc(o.cClassTrib)}</span></span>
+    </label>`;
+  const condicionalMarcado = condicionais.some((o) => o.cClassTrib === it.cClassTrib);
+  if (condicionalMarcado) abertos.add(`cond-${i}`);
+  return `
+    <fieldset class="mt-3">
+      <legend class="rotulo">Tratamento tributário</legend>
+      <div class="grid gap-1.5 sm:grid-cols-2">${[...opcoes, ...extra].map(opcao).join('')}</div>
+      <span class="ajuda">${nota}</span>
+      ${condicionais.length ? detalhes(`cond-${i}`, 'Benefícios que dependem de uma condição (marque só se a empresa se enquadrar)',
+        `<div class="grid gap-1.5 sm:grid-cols-2">${condicionais.map(opcao).join('')}</div>`, 'mt-1.5') : ''}
+    </fieldset>`;
+}
+
+/** Descrição oficial curta de um cClassTrib (dados abertos). */
+function tratamentoTexto(cClassTrib) {
+  for (const c of cache.csts[cur().cab.data] || []) {
+    const ct = (c.classificacoesTributarias || []).find((x) => x.codigo === cClassTrib);
+    if (ct) return resumir(ct.descricao, 70);
+  }
+  return '';
+}
+
+function blocoSeletivo(i, it) {
+  if (!it.temIS) return '';
+  if (S.modo === 'sn') {
+    return `<div class="mt-3 grid gap-3 rounded border border-amber-300 bg-amber-50 p-3 sm:grid-cols-[1fr_11rem]">
+      <p class="text-sm text-amber-900"><b>Produto com Imposto Seletivo.</b> No Simples, a calculadora usa o valor do Seletivo já calculado para a venda (fica fora da base da CBS/IBS).</p>
+      ${campoItem(i, 'valorIS', 'Seletivo já calculado (R$)', it.valorIS, 'inputmode="decimal" placeholder="0,00"')}
+    </div>`;
+  }
+  if (ano() < 2027) return '<p class="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">Produto com Imposto Seletivo, que só começa em 2027. Em 2026 ele não entra na conta.</p>';
+  return `<div class="mt-3 grid gap-3 rounded border border-amber-300 bg-amber-50 p-3 sm:grid-cols-[1fr_11rem_11rem]">
+    <p class="text-sm text-amber-900"><b>Produto com Imposto Seletivo</b> (bebidas, cigarros, veículos…). As alíquotas ainda serão definidas em lei: informe a que deseja simular. O Seletivo entra na base da CBS e do IBS.</p>
+    ${campoItem(i, 'aliqIS', 'Alíquota do Seletivo (%)', it.aliqIS, 'inputmode="decimal" placeholder="Ex.: 10"')}
+    ${campoItem(i, 'aliqISAdRem', 'Valor fixo por unidade (R$)', it.aliqISAdRem, 'inputmode="decimal" placeholder="opcional"')}
+  </div>`;
+}
+
+function blocoMaisOpcoes(i, it) {
+  const rg = S.modo === 'rg';
+  const comAliq = ano() >= 2027;
+  const c = cur().cab;
+  const corpo = `
+    <div class="grid grid-cols-2 gap-3 rounded border border-slate-200 p-3 md:grid-cols-6">
+      ${campoItem(i, 'quantidade', 'Quantidade', it.quantidade, 'inputmode="decimal"')}
+      ${campoItem(i, 'unidade', 'Unidade', it.unidade, 'maxlength="6" placeholder="UN, KG…"')}
+      ${campoItem(i, 'cClassTrib', 'Código do tratamento (cClassTrib)', it.cClassTrib, 'maxlength="6" inputmode="numeric" list="dl-cclasstrib-todos" data-redesenha', 'col-span-2')}
+      ${rg && comAliq ? `
+        ${campoItem(i, 'aliqCbs', 'CBS deste item (%)', it.aliqCbs, `inputmode="decimal" placeholder="padrão ${aliqBR(c.aliqCbs)}"`)}
+        ${campoItem(i, 'aliqIbsUf', 'IBS UF deste item (%)', it.aliqIbsUf, `inputmode="decimal" placeholder="padrão ${aliqBR(c.aliqIbsUf)}"`)}
+        ${campoItem(i, 'aliqIbsMun', 'IBS mun. deste item (%)', it.aliqIbsMun, `inputmode="decimal" placeholder="padrão ${aliqBR(c.aliqIbsMun)}"`)}` : ''}
+      ${!rg ? `
+        ${campoItem(i, 'cAtivSN', 'Atividade deste item', it.cAtivSN, `maxlength="2" inputmode="numeric" placeholder="padrão ${esc(c.cAtivSN || '—')}"`)}
+        ${campoItem(i, 'pCBSSN', 'CBS efetiva deste item (%)', it.pCBSSN, `inputmode="decimal" placeholder="padrão ${aliqBR(c.pCBSSN) || '—'}"`)}
+        ${campoItem(i, 'pIBSSN', 'IBS efetivo deste item (%)', it.pIBSSN, `inputmode="decimal" placeholder="padrão ${aliqBR(c.pIBSSN) || '—'}"`)}` : ''}
+    </div>
+    <p class="ajuda">Deixe em branco para usar o padrão da operação. O CST é o começo do código de tratamento (${esc(String(it.cClassTrib || '').slice(0, 3) || '—')}).</p>`;
+  return detalhes(`mais-${i}`, 'Mais opções do item', corpo, 'mt-2');
+}
+
+async function renderItens() {
+  const m = cur();
+  await carregarIndice().catch(() => null);
+  montarDatalist(await carregarCsts(m.cab.data));
+  const cards = await Promise.all(m.itens.map(async (it, i) => {
+    const tipo = tipoItem(it);
+    const entrada = tipo ? await acharPorCodigo(tipo, codigoItem(it)).catch(() => null) : null;
+    if (entrada?.is && !it.temIS) { it.temIS = true; salvar(); }
+    if (entrada?.is) temIS.add(entrada.codigo);
+    const erros = errosDoItem(i);
+    const chip = tipo
+      ? `<div class="mt-1 flex items-start gap-2 text-xs text-slate-600">
+           <span class="flex-none rounded bg-slate-100 px-1.5 py-0.5 font-mono">${tipo === 'produto' ? 'NCM' : 'NBS'} ${esc(formatarCodigo(tipo, codigoItem(it)))}</span>
+           <span class="line-clamp-2">${entrada ? esc(rotuloIndice(entrada)) : '<span class="text-red-700">código não encontrado na tabela oficial</span>'}</span>
+           <button data-trocar="${i}" class="flex-none text-copper-700 underline">trocar</button>
+         </div>`
+      : '<span class="ajuda">Digite o nome (ex.: "queijo", "corte de cabelo") ou o código NCM/NBS e escolha na lista.</span>';
+    return `
+      <article id="item-${i}" class="rounded border ${erros.length ? 'border-red-300' : 'border-slate-200'} p-3">
+        <div class="grid items-start gap-3 sm:grid-cols-[1fr_11rem_auto]">
+          <div>
+            <label class="rotulo" for="busca-${i}">${i + 1}. Produto ou serviço ${seloItem(i)}</label>
+            <div class="relative">
+              <input id="busca-${i}" data-i="${i}" data-k="descricao" data-busca="${i}" value="${esc(it.descricao)}" autocomplete="off" maxlength="120"
+                class="campo${errosLocais[`${i}:descricao`] ? ' campo-erro' : ''}" placeholder="Ex.: queijo de coalho, arroz, consulta médica, 0406.10.90">
+              <div id="sug-${i}" class="absolute left-0 right-0 top-full z-30 mt-1 hidden max-h-80 overflow-auto rounded border border-slate-200 bg-white shadow-lg"></div>
+            </div>
+            ${chip}
+          </div>
+          <div>
+            <label class="rotulo" for="valor-${i}">${S.modo === 'sn' ? 'Receita da venda (R$)' : 'Valor (base) R$'}</label>
+            <input id="valor-${i}" data-i="${i}" data-k="baseCalculo" data-valor="${i}" value="${esc(it.baseCalculo)}" inputmode="decimal" maxlength="22"
+              class="campo text-right${errosLocais[`${i}:baseCalculo`] ? ' campo-erro' : ''}" placeholder="0,00">
+          </div>
+          <button data-remover="${i}" class="self-end pb-2 text-xs text-slate-500 hover:text-red-700" title="Remover este item">Remover</button>
+        </div>
+        ${it.origemBase ? `<p class="mt-1 text-[11px] text-slate-500">Base calculada pela Receita a partir da nota: ${esc(it.origemBase)}.</p>` : ''}
+        ${blocoSeletivo(i, it)}
+        ${tipo ? await blocoTratamento(i, it) : ''}
+        ${blocoMaisOpcoes(i, it)}
+        ${erros.length ? `<ul class="mt-2 space-y-1">${[...new Set(erros)].map((e) => `<li class="rounded bg-red-50 px-2 py-1 text-sm text-red-800">${esc(e)}</li>`).join('')}</ul>` : ''}
+      </article>`;
+  }));
+  $('#itens').innerHTML = cards.join('');
+  $('#dica-itens').textContent = S.modo === 'sn'
+    ? 'Importe o XML da nota, cole da planilha ou digite. No Simples, a calculadora oficial ainda só calcula mercadorias (NF-e e NFC-e).'
+    : 'Importe o XML da nota, cole da planilha ou digite. O sistema sugere o tratamento de cada item pela lista oficial da Receita.';
+}
+
+async function renderTudo() {
+  renderCliente();
+  renderAbas();
+  await renderCabecalho();
+  await renderItens();
+  renderResultado();
+}
+
+// ============================================================ busca de produto
+let timerBusca = null;
+const sugestoesAtuais = {}; // i -> [{tipo, codigo, nome, titulo}]
+
+let ultimaBusca = 0;
+async function mostrarSugestoes(i, texto) {
+  const box = document.getElementById(`sug-${i}`);
+  if (!box) return;
+  const minha = ++ultimaBusca;
+  let achados;
+  try {
+    achados = await buscar(texto, 8, { soProdutos: S.modo === 'sn' });
+  } catch {
+    box.innerHTML = '<p class="p-3 text-sm text-red-700">Não consegui carregar a lista de produtos. Confira a conexão e digite de novo.</p>';
+    box.classList.remove('hidden');
+    return;
+  }
+  // Resposta de uma busca antiga (digitação rápida): descarta para não sobrescrever a atual.
+  if (minha !== ultimaBusca || !document.getElementById(`sug-${i}`)) return;
+  const { atalhos, resultados } = achados;
+  const ops = [
+    ...atalhos.map((a) => ({ tipo: a.tipo, codigo: a.codigo, nome: a.nome, titulo: a.nome, sub: 'mais usado' })),
+    ...resultados.filter((r) => !atalhos.some((a) => a.codigo === r.codigo)).map((r) => ({ tipo: r.tipo, codigo: r.codigo, nome: '', titulo: rotuloIndice(r), sub: r.is ? 'tem Imposto Seletivo' : '' })),
+  ];
+  sugestoesAtuais[i] = ops;
+  if (!ops.length) {
+    box.innerHTML = String(texto).trim().length >= 3 ? '<p class="p-3 text-sm text-slate-500">Nada encontrado. Tente outra palavra (ex.: "queijo" em vez de "queijinho") ou o código da nota.</p>' : '';
+    box.classList.toggle('hidden', !box.innerHTML);
+    return;
+  }
+  box.innerHTML = ops.map((o, k) => `
+    <button type="button" data-sug="${k}" data-i="${i}" class="sug block w-full border-b border-slate-100 px-3 py-2 text-left text-sm hover:bg-copper-50 focus:bg-copper-50 focus:outline-none">
+      <span class="line-clamp-2 text-slate-800">${esc(o.titulo)}</span>
+      <span class="text-xs text-slate-500">${o.tipo === 'produto' ? 'Produto · NCM' : 'Serviço · NBS'} ${esc(formatarCodigo(o.tipo, o.codigo))}${o.sub ? ` · <b class="text-copper-700">${o.sub}</b>` : ''}</span>
+    </button>`).join('');
+  box.classList.remove('hidden');
+}
+const esconderSugestoes = (i) => document.getElementById(`sug-${i}`)?.classList.add('hidden');
+
+/** Aplica um produto/serviço ao item: código, tratamento sugerido e Seletivo. */
+async function aplicarCodigo(it, tipo, codigo) {
+  if (tipo === 'produto') { it.ncm = codigo; it.nbs = ''; } else { it.nbs = codigo; it.ncm = ''; }
+  const entrada = await acharPorCodigo(tipo, codigo).catch(() => null);
+  it.temIS = !!entrada?.is;
+  const t = await tratamentosPara(tipo, codigo, cur().cab.data).catch(() => null);
+  it.cClassTrib = t?.opcoes?.[0]?.cClassTrib || '000001';
+  return entrada;
+}
+
+async function escolherSugestao(i, k) {
+  const o = sugestoesAtuais[i]?.[k];
+  if (!o) return;
+  const it = cur().itens[i];
+  const digitado = String(it.descricao || '').trim();
+  const ultimo = o.titulo.split(' › ').pop();
+  if (o.nome) it.descricao = o.nome;
+  else if (!digitado || /^\d[\d.\s-]*$/.test(digitado)) it.descricao = resumir(/^outr[oa]s$/i.test(ultimo) ? o.titulo.split(' › ')[0] : ultimo, 60);
+  else it.descricao = digitado.charAt(0).toUpperCase() + digitado.slice(1);
+  await aplicarCodigo(it, o.tipo, o.codigo);
+  Object.keys(errosLocais).filter((x) => x.startsWith(`${i}:`)).forEach((x) => delete errosLocais[x]);
+  salvar();
+  await renderItens();
+  document.getElementById(it.temIS && S.modo === 'rg' && ano() >= 2027 ? `it-${i}-aliqIS` : `valor-${i}`)?.focus();
+}
+
+// ============================================================ importar XML / colar planilha
+const msgImport = (html) => { $('#msg-import').innerHTML = html; };
+const soItemVazio = () => cur().itens.length === 1 && !tipoItem(cur().itens[0]) && vazio(cur().itens[0].descricao) && vazio(cur().itens[0].baseCalculo);
+
+/** Executa tarefas assíncronas com no máximo n ao mesmo tempo. */
+async function emLotes(lista, n, fn) {
+  const saida = new Array(lista.length);
+  let prox = 0;
+  await Promise.all(Array.from({ length: Math.min(n, lista.length) }, async () => {
+    while (prox < lista.length) { const k = prox++; saida[k] = await fn(lista[k], k); }
+  }));
+  return saida;
+}
+
+let importando = false;
+async function importarXmls(arquivos) {
+  if (importando) return; // um clique/arraste de cada vez
+  importando = true;
+  try { await importarXmlsAgora(arquivos); } finally { importando = false; }
+}
+
+async function importarXmlsAgora(arquivos) {
+  const todosArquivos = [...arquivos];
+  const lista = todosArquivos.filter((f) => /\.xml$/i.test(f.name) || f.type.includes('xml'));
+  if (!lista.length) { msgImport('<span class="text-red-700">Escolha arquivos .xml de NF-e ou NFC-e.</span>'); return; }
+  const falhas = [];
+  if (lista.length > LIMITES.arquivos) falhas.push(`${lista.length - LIMITES.arquivos} arquivo(s) além do limite de ${LIMITES.arquivos} por vez`);
+  msgImport(`Lendo ${Math.min(lista.length, LIMITES.arquivos)} arquivo(s)…`);
+  const notas = [];
+  let totalItens = 0;
+  for (const f of lista.slice(0, LIMITES.arquivos)) {
+    const nome = esc(resumir(f.name, 60));
+    if (f.size > LIMITES.bytesPorArquivo) { falhas.push(`${nome}: arquivo grande demais para uma nota fiscal`); continue; }
+    try {
+      const nota = lerNFe(await f.text());
+      if (totalItens + nota.itens.length > LIMITES.itens) { falhas.push(`${nome}: passaria do limite de ${LIMITES.itens} itens por importação`); continue; }
+      totalItens += nota.itens.length;
+      notas.push({ arquivo: f.name, ...nota });
+    } catch (e) { falhas.push(`${nome}: ${esc(e.message)}`); }
+  }
+  if (!notas.length) { msgImport(`<span class="text-red-700">Nenhuma nota lida. ${falhas.join('; ')}</span>`); return; }
+
+  // A primeira nota define a empresa quando a simulação ainda está vazia.
+  const n0 = notas[0];
+  const vazia = soItemVazio();
+  const avisos = [];
+  if (vazia) {
+    const modoNota = n0.crt === '3' ? 'rg' : 'sn';
+    if (modoNota !== S.modo) { S.modo = modoNota; resultado = null; }
+    const c = cur().cab;
+    if (S.modo === 'rg') { if (n0.uf) c.uf = n0.uf; if (/^\d{7}$/.test(n0.cMun)) c.municipio = n0.cMun; }
+    if (n0.mod === '55' || n0.mod === '65') c.tpDoc = n0.mod;
+    if (S.modo === 'sn') {
+      if (n0.crt === '2') { c.CRT = '2'; c.tpRegimeIBSCBS = ''; }
+      if (vazio(c.cAtivSN)) { c.cAtivSN = '01'; avisos.push('Atividade preenchida como 01 (revenda/venda de mercadorias); confira em "Atividade no Simples".'); }
+    }
+    if (vazio(S.cliente.nome) && n0.emitente) S.cliente.nome = n0.emitente;
+    if (vazio(S.cliente.cnpj) && /^\d{14}$/.test(n0.cnpj)) S.cliente.cnpj = n0.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+    cur().itens = [];
+  } else if ((n0.crt === '3') !== (S.modo === 'rg')) {
+    avisos.push(`A nota é de empresa ${n0.crt === '3' ? 'do regime regular' : 'do Simples'}, mas a simulação está em "${TEXTO_REGIME[S.modo][0]}". Os itens entraram mesmo assim.`);
+  }
+
+  const detalhesNotas = notas.flatMap((n) => n.itens.map((d) => ({ n, d })));
+  msgImport(`Calculando a base de ${detalhesNotas.length} item(ns) pela calculadora oficial…`);
+  const a = ano();
+  const novos = await emLotes(detalhesNotas, 6, async ({ d }) => {
+    const it = { ...itemVazio(), descricao: resumir(d.xProd, 80), quantidade: d.qCom ? String(Number(d.qCom)) : '', unidade: (d.uCom || '').slice(0, 6) };
+    if (/^\d{8}$/.test(d.ncm)) await aplicarCodigo(it, 'produto', d.ncm);
+    if (/^\d{6}$/.test(d.cClassTrib)) it.cClassTrib = d.cClassTrib; // tratamento que veio na própria nota
+    if (S.modo === 'rg') {
+      try {
+        const b = await baseOficial(d, a);
+        it.baseCalculo = valorTela(b.base);
+        it.origemBase = b.composicao;
+      } catch {
+        it.baseCalculo = valorTela(receitaSimples(d));
+        it.origemBase = 'valor da nota (a calculadora oficial não calculou a base agora)';
+      }
+    } else {
+      it.baseCalculo = valorTela(receitaSimples(d));
+      it.origemBase = '';
+    }
+    return it;
+  });
+  cur().itens.push(...novos);
+  if (!cur().itens.length) cur().itens.push(itemVazio());
+  resultado = null; errosLocais = {}; salvar();
+  await renderTudo();
+  const numeros = notas.map((n) => n.numero).filter(Boolean);
+  msgImport(`<span class="text-emerald-800">Importei <b>${novos.length}</b> item(ns) de ${notas.length} nota(s)${numeros.length ? ` (nº ${numeros.slice(0, 5).map(esc).join(', ')}${numeros.length > 5 ? '…' : ''})` : ''}.
+    ${S.modo === 'rg' ? 'A base de cada item foi calculada pela Receita com os valores da nota (produto, frete, desconto, ICMS, IPI).' : ''}
+    Confira o tratamento de cada item e clique em Calcular.</span>
+    ${avisos.map((x) => `<span class="block text-amber-800">${esc(x)}</span>`).join('')}
+    ${falhas.length ? `<span class="block text-red-700">Não li: ${falhas.join('; ')}</span>` : ''}`);
+}
+
+async function adicionarColagem() {
+  if (importando) return;
+  importando = true;
+  try { await adicionarColagemAgora(); } finally { importando = false; }
+}
+
+async function adicionarColagemAgora() {
+  const { itens, ignoradas, cortadas } = lerColagem($('#txt-colar').value);
+  if (!itens.length) { msgImport('<span class="text-red-700">Não achei linhas com código (NCM de 8 ou NBS de 9 dígitos) e valor. Confira o exemplo abaixo da caixa.</span>'); return; }
+  if (soItemVazio()) cur().itens = [];
+  const naoAchados = [];
+  const novos = await emLotes(itens, 6, async (l) => {
+    const it = { ...itemVazio(), baseCalculo: l.valor.replace(/R\$\s*/i, '') };
+    const entrada = await aplicarCodigo(it, l.tipo, l.codigo);
+    if (!entrada) naoAchados.push(l.codigo);
+    it.descricao = l.descricao || (entrada ? resumir(rotuloIndice(entrada).split(' › ').pop(), 60) : `Código ${l.codigo}`);
+    return it;
+  });
+  cur().itens.push(...novos);
+  $('#txt-colar').value = '';
+  $('#painel-colar').classList.add('hidden');
+  resultado = null; errosLocais = {}; salvar();
+  await renderItens(); renderResultado();
+  msgImport(`<span class="text-emerald-800">Adicionei <b>${novos.length}</b> item(ns) da planilha.</span>
+    ${ignoradas.length ? `<span class="block text-amber-800">${ignoradas.length} linha(s) sem código ou valor foram ignoradas (ex.: "${esc(resumir(ignoradas[0], 50))}").</span>` : ''}
+    ${naoAchados.length ? `<span class="block text-red-700">Código(s) fora da tabela oficial: ${naoAchados.map(esc).join(', ')}.</span>` : ''}
+    ${cortadas ? `<span class="block text-amber-800">${cortadas} linha(s) passaram do limite de ${LIMITES.linhasColagem} por vez e não entraram; cole o resto em seguida.</span>` : ''}`);
+}
+
+// ============================================================ validação
+const RE_VALOR = /^\d{1,13}(\.\d{1,2})?$/;
+const RE_ALIQ = /^\d{1,3}([.,]\d{1,4})?$/;
+
+function validar() {
+  errosLocais = {};
+  const m = cur();
+  const c = m.cab;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(c.data || ''))) errosLocais['cab:data'] = 'Informe a data da venda';
+  if (S.modo === 'rg') {
+    if (!/^\d{7}$/.test(String(c.municipio || ''))) errosLocais['cab:municipio'] = 'Escolha a cidade';
+    if (ano() >= 2027) for (const k of ['aliqCbs', 'aliqIbsUf', 'aliqIbsMun']) if (!RE_ALIQ.test(String(c[k] ?? '').trim())) { errosLocais[`cab:${k}`] = 'Use só números, ex.: 8,8'; abertos.add('op-mais'); }
+  } else {
+    if (vazio(c.cAtivSN)) errosLocais['cab:cAtivSN'] = 'Escolha a atividade da empresa';
+    for (const k of ['pCBSSN', 'pIBSSN']) {
+      const v = String(c[k] ?? '').trim();
+      if (!v) errosLocais[`cab:${k}`] = 'Informe a alíquota (pode ser 0)';
+      else if (!RE_ALIQ.test(v)) errosLocais[`cab:${k}`] = 'Use só números, ex.: 0,62';
+    }
+  }
+  m.itens.forEach((it, i) => {
+    if (!tipoItem(it)) {
+      errosLocais[`${i}:descricao`] = vazio(it.descricao)
+        ? 'Digite o nome do produto ou serviço e escolha uma opção da lista.'
+        : `Escolha "${resumir(it.descricao, 30)}" na lista que aparece ao digitar (o sistema precisa do código oficial).`;
+    }
+    if (S.modo === 'sn' && tipoItem(it) === 'servico') errosLocais[`${i}:descricao`] = 'No Simples, a calculadora oficial ainda não calcula serviços. Remova o item ou simule como Lucro Presumido/Real.';
+    const v = valorBR(it.baseCalculo);
+    if (!v) errosLocais[`${i}:baseCalculo`] = 'Informe o valor (ex.: 150,00).';
+    else if (!RE_VALOR.test(v)) errosLocais[`${i}:baseCalculo`] = 'Valor inválido. Escreva só o número, por exemplo 1.500,00.';
+    if (!/^\d{6}$/.test(it.cClassTrib || '')) { errosLocais[`${i}:cClassTrib`] = 'O código de tratamento tem 6 dígitos.'; abertos.add(`mais-${i}`); }
+    if (it.temIS && S.modo === 'rg' && ano() >= 2027 && vazio(it.aliqIS) && vazio(it.aliqISAdRem)) errosLocais[`${i}:aliqIS`] = 'Informe a alíquota do Imposto Seletivo que deseja simular.';
+  });
+  // Formato fino (mesmas regras do contrato das APIs), em linguagem simples.
+  if (!Object.keys(errosLocais).length) {
+    itensParaApi(m.itens).forEach((it, i) => {
+      const e = S.modo === 'rg' ? validarItemRG(it, ano() >= 2027) : validarItemSN(it);
+      const mapa = { isAdValorem: 'aliqIS', isAdRem: 'aliqISAdRem', isBase: 'baseCalculo' };
+      for (const [k, msg] of Object.entries(e)) {
+        const campo = mapa[k] || k;
+        errosLocais[`${i}:${campo}`] = msg;
+        if (['aliqCbs', 'aliqIbsUf', 'aliqIbsMun', 'pCBSSN', 'pIBSSN', 'cAtivSN', 'quantidade', 'unidade'].includes(campo)) abertos.add(`mais-${i}`);
+      }
+    });
+  }
+  return Object.keys(errosLocais).length === 0;
+}
+
+/** Mensagem de erro da API em linguagem simples, com o código para o contador. */
+function erroSimples(er) {
+  const c = er.code || '';
+  const cod = c ? ` (código ${c})` : '';
+  if (c === 'REG-011') return `Este tratamento não vale para este produto. Escolha outro em "Tratamento tributário"${cod}.`;
+  if (c === 'REG-002' || c === 'REG-003') return `Código do produto não encontrado na tabela oficial. Clique em "trocar" e escolha de novo${cod}.`;
+  if (c === 'REG-013') return `Informe a alíquota do Imposto Seletivo deste item${cod}.`;
+  if (/^GW-00[1-5]$/.test(c)) return 'Escolha o produto ou serviço na lista que aparece ao digitar.';
+  return `${er.title || 'Problema neste item'}${er.detail ? `: ${er.detail}` : ''}${cod}.`.replace(/\.\.$/, '.');
+}
+
+function marcarErrosApi(interp, indices) {
+  errosLocais = {};
+  for (const r of interp.itens) {
+    r.erros.forEach((er, k) => { errosLocais[`${indices[r.indice]}:api${k}`] = erroSimples(er); });
+    if (r.estado === 'NAO_CALCULADO' && r.motivo?.descricao) errosLocais[`${indices[r.indice]}:motivo`] = `Não calculado: ${r.motivo.descricao}`;
+  }
+}
+
+function mostrarErroHttp(r) {
+  const c = r.corpo;
+  const lista = (c && typeof c === 'object' && (c.erros || c.errors)) || [];
+  errosLocais = {};
+  for (const e of lista) {
+    const alvo = ponteiroParaCampo(e.pointer || e.campo || e.name);
+    const msg = erroSimples(e);
+    if (alvo?.indice !== null && alvo?.indice !== undefined) errosLocais[`${alvo.indice}:api`] = msg;
+    else errosLocais[`cab:${alvo?.campo || 'geral'}`] = msg;
+  }
+  const geral = lista.length ? lista.map(erroSimples).join(' ') : (c?.detail || c?.title || `A calculadora respondeu HTTP ${r.status}.`);
+  $('#msg-acao').innerHTML = `<span class="text-red-700">${esc(geral)}</span>`;
+}
+
+// ============================================================ cálculo
+let calculando = false;
+async function calcular(somenteIndices = null) {
+  if (calculando) return; // Ctrl+Enter repetido ou clique duplo não dispara dois cálculos
+  calculando = true;
+  try { await calcularAgora(somenteIndices); } finally { calculando = false; }
+}
+
+async function calcularAgora(somenteIndices) {
+  const m = cur();
+  if (!somenteIndices && !validar()) {
+    $('#msg-acao').innerHTML = '<span class="text-red-700">Há campos para corrigir (em vermelho).</span>';
+    await renderCabecalho(); await renderItens();
+    document.querySelector('.campo-erro, #itens .border-red-300')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  const indices = somenteIndices || m.itens.map((_, i) => i);
+  const itens = itensParaApi(indices.map((i) => m.itens[i]));
+  $('#btn-calcular').disabled = true;
+  $('#msg-acao').textContent = 'Calculando na calculadora oficial…';
+  try {
+    const rg = S.modo === 'rg';
+    // A calculadora recusa serviço (NBS) em NF-e/NFC-e: havendo serviço, o tipo de documento não é informado.
+    const cabEnvio = rg && itens.some((x) => !vazio(x.nbs)) ? { ...m.cab, tpDoc: '' } : m.cab;
+    const corpo = rg ? payloadRG(cabEnvio, itens) : payloadSN(m.cab, itens);
+    const url = rg ? `${API.rg}/observabilidade/regime-geral` : `${API.sn}/observabilidade/simples-nacional`;
+    const r = await chamar(url, { method: 'POST', body: JSON.stringify(corpo) });
+    if (!r.ok || !r.corpo || typeof r.corpo !== 'object') { mostrarErroHttp(r); await renderCabecalho(); await renderItens(); return; }
+    const interp = interpretar(r.corpo, itens.length);
+    const porOriginal = {};
+    interp.itens.forEach((x) => { porOriginal[indices[x.indice]] = x; });
+    resultado = { modo: S.modo, interp, aviso: r.aviso, indices, porOriginal, soValidos: !!somenteIndices,
+      itensEnviados: itens.map((x) => ({ ...x })), cab: { ...m.cab }, emitidoEm: new Date() };
+    resultadoClassico = null;
+    if (!somenteIndices) marcarErrosApi(interp, indices);
+    // Com todos os itens válidos no regime regular, a resposta clássica permite gerar o XML do grupo.
+    if (rg && !interp.parcial) {
+      const c = await chamar(`${API.rg}/regime-geral`, { method: 'POST', body: JSON.stringify(corpo) });
+      if (c.ok) resultadoClassico = c.corpo;
+    }
+    $('#msg-acao').textContent = '';
+    await renderItens();
+    renderResultado();
+    $('#resultado').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    $('#msg-acao').innerHTML = `<span class="text-red-700">Não foi possível falar com a calculadora (${esc(e.message)}). Os serviços estão ligados?</span>`;
+  } finally {
+    $('#btn-calcular').disabled = false;
+  }
+}
+
+async function recalcularValidos() {
+  if (!resultado) return;
+  const validos = Object.entries(resultado.porOriginal).filter(([, r]) => infoEstado(r.estado).valido).map(([i]) => Number(i)).sort((a, b) => a - b);
+  if (validos.length) await calcular(validos);
+}
+
+async function baixarXml() {
+  if (!resultadoClassico) return;
+  const r = await fetch(`${API.rg}/xml/generate?tipo=nfe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(resultadoClassico) });
+  if (!r.ok) { $('#msg-acao').innerHTML = `<span class="text-red-700">Falha ao gerar o XML (HTTP ${r.status}).</span>`; return; }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await r.blob()), download: 'grupo-ibscbs-nfe.xml' });
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function explicar(codigo, alvo) {
+  const url = codigo.startsWith('VSN') ? `${API.sn}/observabilidade/simples-nacional/erros?codigo=${encodeURIComponent(codigo)}` : `${API.rg}/observabilidade/erros?codigo=${encodeURIComponent(codigo)}`;
+  const r = await chamar(url).catch(() => null);
+  const c = r?.corpo;
+  alvo.textContent = c && typeof c === 'object' ? Object.values(c).filter((v) => typeof v === 'string' && v !== codigo).join(' — ') : 'Descrição indisponível.';
+}
+
+// ============================================================ resultado
+function memoria(trib) {
+  const textos = [];
+  (function busca(o) {
+    if (!o || typeof o !== 'object') return;
+    for (const [k, v] of Object.entries(o)) {
+      if (/memoriaCalculo/i.test(k)) {
+        if (typeof v === 'string') textos.push(v);
+        else if (v && typeof v === 'object') Object.entries(v).forEach(([kk, vv]) => typeof vv === 'string' && textos.push(`[${kk.toUpperCase()}] ${vv}`));
+      } else busca(v);
+    }
+  })(trib);
+  return textos.length ? `<div class="mt-2 whitespace-pre-wrap rounded bg-slate-50 p-2 text-xs text-slate-700">${textos.map(esc).join('\n\n')}</div>` : '';
+}
+const json = (obj) => `<pre class="max-h-80 overflow-auto rounded bg-slate-900 p-3 text-xs leading-relaxed text-slate-100">${esc(JSON.stringify(obj, null, 2))}</pre>`;
+
+function detalhesTecnicos(interp, aviso, indices, rg) {
+  const totais = rg ? totaisRG(interp.bruto) : totaisSN(interp.bruto);
+  const cards = totais ? Object.entries(totais).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) =>
+    `<div class="rounded bg-slate-50 p-2"><div class="text-xs text-slate-500">${esc(k)}</div><div class="font-semibold">R$ ${moeda(v)}</div></div>`).join('') : '';
+  const linhas = interp.itens.map((r) => {
+    const e = infoEstado(r.estado);
+    let resumo = '';
+    if (r.tribCalc) {
+      if (rg) {
+        const s = resumoItemRG(r.tribCalc);
+        resumo = `Base R$ ${moeda(s.vBC)} · CBS R$ ${moeda(s.vCBS)} · IBS R$ ${moeda(s.vIBS)}${s.vIS !== undefined ? ` · IS R$ ${moeda(s.vIS)}` : ''}`;
+      } else {
+        const s = resumoItemSN(r.tribCalc);
+        resumo = `Receita R$ ${moeda(s.vRBSNitem)} · tipo ${esc(s.tpRBSN)} · CBS (${pct(s.pCBSSN)}) R$ ${moeda(s.vCBSSN)} · IBS (${pct(s.pIBSSN)}) R$ ${moeda(s.vIBSSN)}`;
+      }
+    }
+    const erros = r.erros.map((er) => `<li class="text-red-800"><b>${esc(er.code || '')}</b> ${esc(er.title || '')}${er.detail ? ` — ${esc(er.detail)}` : ''}
+      ${er.code ? `<button data-explicar="${esc(er.code)}" class="ml-1 underline">o que significa?</button><span class="block text-red-700"></span>` : ''}</li>`).join('');
+    return `<div class="rounded border border-slate-200 p-2 text-xs">
+      <div class="flex flex-wrap items-center gap-2"><b>Item ${indices[r.indice] + 1}</b><span class="selo ${e.cor}">${esc(e.rotulo)}</span><span class="text-slate-600">${resumo}</span></div>
+      ${erros ? `<ul class="mt-1">${erros}</ul>` : ''}
+      ${r.tribCalc ? `<details class="mt-1"><summary class="cursor-pointer text-slate-500">memória de cálculo e grupo do documento</summary>${memoria(r.tribCalc)}${json(r.tribCalc)}</details>` : ''}
+    </div>`;
+  }).join('');
+  return `
+    <details data-lembrar="tecnico" class="rounded-md bg-white p-3 shadow-sm" ${abertos.has('tecnico') ? 'open' : ''}>
+      <summary class="cursor-pointer text-xs font-medium text-slate-600">Detalhes técnicos: memória de cálculo, grupo IBS/CBS e XML</summary>
+      <div class="mt-3 space-y-3">
+        ${aviso ? `<p class="rounded bg-sky-50 p-2 text-xs text-sky-900">Cálculo simulado: usa as alíquotas nominais informadas (aviso ${esc(aviso)} da calculadora).</p>` : ''}
+        <div class="grid grid-cols-2 gap-2 md:grid-cols-4">${cards}</div>
+        <div class="space-y-2">${linhas}</div>
+        ${rg && resultadoClassico ? '<button data-acao="xml" class="btn-sec">Baixar XML do grupo IBS/CBS (NF-e)</button>' : ''}
+        <details><summary class="cursor-pointer text-xs text-slate-500">Resposta completa da calculadora (JSON)</summary>${json(interp.bruto)}</details>
+      </div>
+    </details>`;
+}
+
+function renderResultado() {
+  const box = $('#resultado');
+  const btnValidos = $('#btn-validos');
+  if (!resultado || resultado.modo !== S.modo) { box.classList.add('hidden'); btnValidos.classList.add('hidden'); return; }
+  const { interp, aviso, indices, soValidos } = resultado;
+  const rg = S.modo === 'rg';
+  const n = interp.total;
+  const banner = !interp.validos
+    ? '<div class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900"><b>Nenhum item foi calculado.</b> Veja as mensagens em vermelho nos itens, corrija e calcule de novo.</div>'
+    : interp.parcial
+      ? `<div class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><b>${interp.validos} de ${n} itens foram calculados.</b> Os itens com problema estão em vermelho acima. Corrija e calcule de novo, ou use "Calcular sem os itens com problema".</div>`
+      : `<div class="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"><b>Pronto!</b> ${n === 1 ? 'O item foi calculado' : `Todos os ${n} itens foram calculados`} pela calculadora oficial. Confira e clique em <b>Apresentar ao cliente</b>.</div>`;
+  let previa = '';
+  if (interp.validos) {
+    const r = rg ? relatorioRG(resultado, cache.csts[resultado.cab.data]) : relatorioSN(resultado);
+    previa = `<div class="relatorio rounded-md bg-white p-4 shadow-sm">${r.destaque}<div class="mt-4 overflow-x-auto">${r.tabela}</div></div>`;
+  }
+  const apresentar = interp.validos ? `
+    <div class="flex flex-col gap-3 rounded-md bg-navy-800 p-4 text-white md:flex-row md:items-end">
+      <div class="flex-1">
+        <label class="mb-1 block text-xs font-medium text-navy-100" for="cli-obs">Recado da Conser para o cliente (opcional, sai no relatório)</label>
+        <textarea id="cli-obs" data-cli="obs" rows="2" maxlength="600" class="campo text-slate-800" placeholder="Ex.: Para a sua empresa, vale revisar os preços dos produtos fora da cesta básica até março.">${esc(S.cliente.obs)}</textarea>
+      </div>
+      <button id="btn-apresentar" class="btn-cobre whitespace-nowrap px-5 py-3 text-base">Apresentar ao cliente</button>
+    </div>` : '';
+  box.innerHTML = `
+    <h2 class="font-semibold text-navy-800"><span class="passo">4</span> Resultado</h2>
+    ${soValidos ? '<div class="rounded-md bg-slate-200 p-2 text-xs text-slate-700">Resultado só com os itens válidos.</div>' : ''}
+    ${banner}${previa}${apresentar}
+    ${detalhesTecnicos(interp, aviso, indices, rg)}`;
+  box.classList.remove('hidden');
+  btnValidos.classList.toggle('hidden', !(interp.parcial && interp.validos > 0) || soValidos);
+}
+
+// ============================================================ apresentação ao cliente
+function abrirApresentacao() {
+  if (!resultado || resultado.modo !== S.modo || !resultado.interp.validos) return;
+  const box = $('#apresentacao');
+  box.innerHTML = htmlApresentacao(resultado, S.cliente, cache.csts[resultado.cab.data]);
+  box.classList.remove('hidden');
+  document.body.classList.add('overflow-hidden');
+  box.scrollTop = 0;
+  $('#btn-imprimir')?.focus();
+}
+function fecharApresentacao() {
+  $('#apresentacao').classList.add('hidden');
+  document.body.classList.remove('overflow-hidden');
+}
+function imprimir() {
+  // O título vira o nome sugerido do PDF.
+  const anterior = document.title;
+  const cliente = (S.cliente.nome || 'cliente').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '');
+  document.title = `Conser-Reforma-Tributaria-${cliente}-${new Date().toISOString().slice(0, 10)}`;
+  const restaurar = () => { document.title = anterior; window.removeEventListener('afterprint', restaurar); };
+  window.addEventListener('afterprint', restaurar);
+  window.print();
+}
+
+// ============================================================ exemplos
+// Produtos típicos do comércio do Seridó. Combinações NCM × tratamento conferidas na calculadora oficial.
+const EXEMPLOS = {
+  rg: () => ({
+    cliente: { nome: 'Mercadinho Bom Preço (exemplo)', cnpj: '', obs: 'Os alimentos da cesta básica ficam com CBS e IBS zerados. O sabão tem redução de 60%, e o vestido paga a alíquota cheia. Vale revisar a formação de preço dos itens sem redução.' },
+    cab: { data: '2027-03-10', hora: '10:00', uf: 'RN', municipio: '2402006', tpDoc: '65', tpEnteGov: '', ...ALIQ_PADRAO },
+    itens: [
+      { ...itemVazio(), descricao: 'Queijo de coalho, 2 kg', ncm: '04061090', cClassTrib: '200003', baseCalculo: '79,80', quantidade: '2', unidade: 'KG' },
+      { ...itemVazio(), descricao: 'Carne de sol, 3 kg', ncm: '02102000', cClassTrib: '200003', baseCalculo: '149,70', quantidade: '3', unidade: 'KG' },
+      { ...itemVazio(), descricao: 'Feijão carioca, 5 kg', ncm: '07133319', cClassTrib: '200003', baseCalculo: '44,50', quantidade: '5', unidade: 'KG' },
+      { ...itemVazio(), descricao: 'Café torrado e moído, 1 kg', ncm: '09012100', cClassTrib: '200003', baseCalculo: '39,90', quantidade: '1', unidade: 'KG' },
+      { ...itemVazio(), descricao: 'Sabão em barra, 5 unidades', ncm: '34011190', cClassTrib: '200035', baseCalculo: '12,50', quantidade: '5', unidade: 'UN' },
+      { ...itemVazio(), descricao: 'Vestido de algodão bordado', ncm: '62044200', cClassTrib: '000001', baseCalculo: '189,00', quantidade: '1', unidade: 'UN' },
+    ],
+  }),
+  // Confecção de bordados no Simples (Anexo I). Alíquotas efetivas ilustrativas.
+  sn: () => ({
+    cliente: { nome: 'Bordados Seridó (exemplo)', cnpj: '', obs: 'A empresa segue no Simples. A CBS mostrada já faz parte do DAS e vira crédito para os lojistas do regime regular que compram de vocês.' },
+    cab: { data: '2027-03-10', tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '01', pCBSSN: '0,62', pIBSSN: '0' },
+    itens: [
+      { ...itemVazio(), descricao: 'Vestidos bordados (10 peças)', ncm: '62044200', baseCalculo: '1.890,00' },
+      { ...itemVazio(), descricao: 'Jogos de cama bordados (6 jogos)', ncm: '63023100', baseCalculo: '780,00' },
+      { ...itemVazio(), descricao: 'Panos de prato bordados (24 un.)', ncm: '63049900', baseCalculo: '240,00' },
+    ],
+  }),
+};
+
+// ============================================================ eventos
+document.addEventListener('input', (ev) => {
+  const t = ev.target;
+  if (t.dataset.cli) { S.cliente[t.dataset.cli] = t.value; salvar(); return; }
+  if (t.dataset.cab) { cur().cab[t.dataset.cab] = t.value; delete errosLocais[`cab:${t.dataset.cab}`]; salvar(); return; }
+  if (t.dataset.busca !== undefined) {
+    const i = Number(t.dataset.busca);
+    cur().itens[i].descricao = t.value;
+    salvar();
+    clearTimeout(timerBusca);
+    timerBusca = setTimeout(() => mostrarSugestoes(i, t.value), 180);
+    return;
+  }
+  if (t.dataset.k !== undefined && t.type !== 'radio') {
+    cur().itens[Number(t.dataset.i)][t.dataset.k] = t.value;
+    delete errosLocais[`${t.dataset.i}:${t.dataset.k}`];
+    t.classList.remove('campo-erro');
+    salvar();
+  }
+});
+
+document.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (t.id === 'arq-xml') { importarXmls(t.files).finally(() => { t.value = ''; }); return; }
+  if (t.dataset.ano !== undefined) {
+    const y = Number(t.value);
+    cur().cab.data = y === Number(hoje.slice(0, 4)) ? hoje : `${y}-01-15`;
+    resultado = null; salvar(); renderTudo();
+    return;
+  }
+  if (t.dataset.situacao !== undefined) {
+    const [crt, reg] = t.value.split('|');
+    cur().cab.CRT = crt; cur().cab.tpRegimeIBSCBS = reg;
+    resultado = null; salvar();
+    return;
+  }
+  if (t.dataset.trat !== undefined) {
+    cur().itens[Number(t.dataset.trat)].cClassTrib = t.value;
+    Object.keys(errosLocais).filter((x) => x.startsWith(`${t.dataset.trat}:`)).forEach((x) => delete errosLocais[x]);
+    salvar(); renderItens();
+    return;
+  }
+  if (t.dataset.redesenha !== undefined) { renderItens(); return; }
+  if (t.dataset.cab === 'data' || (t.dataset.cab === 'tpDoc' && S.modo === 'sn')) { resultado = null; renderTudo(); return; }
+  if (t.dataset.cab === 'uf') { cur().cab.municipio = ''; renderCabecalho(); return; }
+  if (['aliqCbs', 'aliqIbsUf', 'aliqIbsMun', 'pCBSSN', 'pIBSSN', 'cAtivSN'].includes(t.dataset.cab)) renderItens(); // atualiza os "padrão" dos itens
+});
+
+// lembra quais "Mais opções" estão abertas
+document.addEventListener('toggle', (ev) => {
+  const id = ev.target.dataset?.lembrar;
+  if (id) { if (ev.target.open) abertos.add(id); else abertos.delete(id); }
+}, true);
+
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('button, [data-modo]');
+  if (!t) return;
+  if (t.dataset.modo) { if (S.modo !== t.dataset.modo) { S.modo = t.dataset.modo; errosLocais = {}; salvar(); renderTudo(); } return; }
+  if (t.dataset.sug !== undefined) { escolherSugestao(Number(t.dataset.i), Number(t.dataset.sug)); return; }
+  if (t.dataset.trocar !== undefined) {
+    const i = Number(t.dataset.trocar);
+    Object.assign(cur().itens[i], { ncm: '', nbs: '', cClassTrib: '000001', temIS: false });
+    salvar();
+    renderItens().then(() => { const el = document.getElementById(`busca-${i}`); el?.focus(); el?.select(); if (el?.value) mostrarSugestoes(i, el.value); });
+    return;
+  }
+  if (t.dataset.remover !== undefined) {
+    cur().itens.splice(Number(t.dataset.remover), 1);
+    if (!cur().itens.length) cur().itens.push(itemVazio());
+    resultado = null; errosLocais = {}; salvar(); renderTudo();
+    return;
+  }
+  if (t.dataset.explicar) { explicar(t.dataset.explicar, t.nextElementSibling); return; }
+  if (t.dataset.acao === 'xml') { baixarXml(); return; }
+  switch (t.id) {
+    case 'btn-add': adicionarItem(); break;
+    case 'btn-colar': $('#painel-colar').classList.toggle('hidden'); $('#txt-colar').focus(); break;
+    case 'btn-colar-ok': adicionarColagem(); break;
+    case 'btn-colar-cancelar': $('#painel-colar').classList.add('hidden'); break;
+    case 'btn-exemplo': {
+      const ex = EXEMPLOS[S.modo]();
+      S[S.modo] = { cab: ex.cab, itens: ex.itens };
+      S.cliente = { ...S.cliente, ...ex.cliente };
+      resultado = null; errosLocais = {}; msgImport(''); salvar(); renderTudo();
+      break;
+    }
+    case 'btn-limpar':
+      S[S.modo] = estadoInicial()[S.modo];
+      S.cliente = { ...estadoInicial().cliente, responsavel: S.cliente.responsavel };
+      resultado = null; errosLocais = {}; msgImport(''); salvar(); renderTudo();
+      break;
+    case 'btn-calcular': calcular(); break;
+    case 'btn-validos': recalcularValidos(); break;
+    case 'btn-apresentar': abrirApresentacao(); break;
+    case 'btn-fechar-apresentacao': fecharApresentacao(); break;
+    case 'btn-imprimir': imprimir(); break;
+    default:
+  }
+});
+
+async function adicionarItem() {
+  cur().itens.push(itemVazio());
+  salvar();
+  await renderItens();
+  document.getElementById(`busca-${cur().itens.length - 1}`)?.focus();
+}
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !$('#apresentacao').classList.contains('hidden')) { fecharApresentacao(); return; }
+  const t = ev.target;
+  // Enter no valor: vai para o próximo item (ou cria um novo) — digitação contínua, sem mouse.
+  if (ev.key === 'Enter' && t.dataset?.valor !== undefined) {
+    ev.preventDefault();
+    const i = Number(t.dataset.valor);
+    if (i === cur().itens.length - 1) adicionarItem();
+    else document.getElementById(`busca-${i + 1}`)?.focus();
+    return;
+  }
+  if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); calcular(); return; }
+  // teclado na lista de sugestões: setas, Enter e Esc
+  const i = t.dataset?.busca ?? (t.classList?.contains('sug') ? t.dataset.i : undefined);
+  if (i === undefined) return;
+  const box = document.getElementById(`sug-${i}`);
+  const itens = box ? [...box.querySelectorAll('.sug')] : [];
+  if (ev.key === 'Escape') { esconderSugestoes(i); return; }
+  if (!itens.length || box.classList.contains('hidden')) return;
+  const pos = itens.indexOf(document.activeElement);
+  if (ev.key === 'ArrowDown') { ev.preventDefault(); itens[Math.min(pos + 1, itens.length - 1)].focus(); }
+  if (ev.key === 'ArrowUp') { ev.preventDefault(); if (pos <= 0) document.getElementById(`busca-${i}`)?.focus(); else itens[pos - 1].focus(); }
+  if (ev.key === 'Enter' && t.dataset.busca !== undefined) { ev.preventDefault(); itens[0].click(); }
+});
+
+// clicar fora fecha as sugestões
+document.addEventListener('focusin', (ev) => {
+  document.querySelectorAll('[id^="sug-"]').forEach((box) => {
+    if (!box.contains(ev.target) && ev.target.id !== `busca-${box.id.slice(4)}`) box.classList.add('hidden');
+  });
+});
+document.addEventListener('mousedown', (ev) => {
+  if (!ev.target.closest('[id^="sug-"], [data-busca]')) document.querySelectorAll('[id^="sug-"]').forEach((b) => b.classList.add('hidden'));
+});
+
+// arrastar XML para a área dos itens
+const areaItens = () => $('#secao-itens');
+document.addEventListener('dragover', (ev) => {
+  if (ev.dataTransfer?.types?.includes('Files') && areaItens()?.contains(ev.target)) { ev.preventDefault(); areaItens().classList.add('ring-2', 'ring-copper-400'); }
+});
+document.addEventListener('dragleave', (ev) => { if (!areaItens()?.contains(ev.relatedTarget)) areaItens()?.classList.remove('ring-2', 'ring-copper-400'); });
+document.addEventListener('drop', (ev) => {
+  if (!areaItens()?.contains(ev.target)) return;
+  ev.preventDefault();
+  areaItens().classList.remove('ring-2', 'ring-copper-400');
+  if (ev.dataTransfer?.files?.length) importarXmls(ev.dataTransfer.files);
+});
+
+// ============================================================ status das calculadoras
+async function statusApis() {
+  const ping = async (nome, url) => {
+    const ok = await fetch(url).then((x) => x.ok).catch(() => false);
+    return `<span class="selo ${ok ? 'bg-emerald-200 text-emerald-900' : 'bg-red-200 text-red-900'}">${nome}: ${ok ? 'online' : 'offline'}</span>`;
+  };
+  const [a, b] = await Promise.all([
+    ping('Regime Regular', `${API.rg}/dados-abertos/ufs`),
+    ping('Simples', `${API.sn}/simples-nacional/atividades?data=${hoje}`),
+  ]);
+  $('#status-apis').innerHTML = a + b;
+}
+
+renderTudo();
+statusApis();

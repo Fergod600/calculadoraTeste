@@ -1,0 +1,222 @@
+# calculadoraTeste
+
+Interface web para as duas calculadoras oficiais da Reforma Tributária do Consumo (Receita Federal):
+
+| Serviço | Repositório | Versão | Endereço via proxy |
+|---|---|---|---|
+| `api-rg` | [calculadora-rtc-regime-regular](https://github.com/ReceitaFederal/calculadora-rtc-regime-regular) | 1.7.2 | `http://localhost:8000/rg/` |
+| `api-sn` | [calculadora-rtc-simples-nacional](https://github.com/ReceitaFederal/calculadora-rtc-simples-nacional) | 1.0.2 | `http://localhost:8000/sn/` |
+| `web` | esta pasta (`web/`), servida por nginx | — | `http://localhost:8000/` |
+
+## Edição Conser Contabilidade
+
+O front (`web/`) está personalizado para a Conser: logo, cores azul-marinho e cobre, fonte Archivo e endereço no rodapé.
+
+### Como usar (uma tela só)
+
+1. **Cliente**: nome, CNPJ opcional e responsável. Ao importar uma nota, nome e CNPJ vêm do emitente.
+2. **Empresa e venda**: Lucro Presumido/Real ou Simples, ano (2026 a 2028), cidade e para quem vende. No Simples:
+   atividade e alíquotas efetivas de CBS e IBS do PGDAS-D, que valem para todos os itens. Em **Mais opções da
+   operação** ficam a data exata, a venda para o governo, as alíquotas padrão (regular) e a situação no Simples
+   (CRT 1, sublimite ou CBS/IBS por fora).
+3. **O que foi vendido**, de três jeitos:
+   - **Importar XML da nota** (NF-e ou NFC-e; vários arquivos ou arrastar para a área). Itens, NCM, quantidade,
+     cliente, regime (pelo CRT), UF/município e tipo de documento vêm da nota. No regime regular, a **base de cada
+     item é calculada pela própria Receita** (`POST /base-calculo/cbs-ibs-mercadorias`: produto + frete + seguro/outras
+     − desconto − ICMS − IPI; PIS/Cofins só antes de 2027). Se a nota já tiver o grupo IBS/CBS, o cClassTrib dela é
+     mantido. O arquivo não sai do navegador.
+   - **Colar da planilha**: linhas com código (NCM 8 ou NBS 9 dígitos) e valor, em qualquer ordem de colunas.
+   - **Digitar**: nome ("queijo", "corte de cabelo") ou código, e escolher na lista.
+
+   Para cada item, o sistema sugere o **tratamento** conferindo na API oficial (`ncm-aplicavel` / `nbs-aplicavel`)
+   se o código está na lista de cesta básica, higiene, saúde, educação etc. O código cClassTrib aparece ao lado.
+   Benefícios que dependem de uma condição (medicamento, profissão regulamentada, imóvel) ficam recolhidos e só
+   aparecem para códigos do ramo. **Imposto Seletivo** é pedido no próprio item: no regular, a alíquota a simular;
+   no Simples, o valor já calculado. Em **Mais opções do item** ficam quantidade, unidade, código de tratamento
+   manual e alíquotas diferentes do padrão.
+4. **Calcular** (ou <kbd>Ctrl</kbd>+<kbd>Enter</kbd>) mostra a prévia do relatório e o botão **Apresentar ao
+   cliente**, que gera o PDF A4. **Detalhes técnicos** traz a memória de cálculo, o grupo IBS/CBS, o JSON e o
+   download do XML do grupo (regime regular, com todos os itens válidos).
+
+Atalhos: <kbd>Enter</kbd> no valor vai para o próximo item (ou cria um novo). Os valores aceitam o formato
+brasileiro (`1.890,00`, `R$ 25`).
+
+Limites conhecidos:
+- No Simples, a calculadora oficial 1.0.2 só calcula mercadorias (NF-e/NFC-e), então a busca mostra só produtos.
+- No regime regular, havendo serviço, o tipo de documento não é enviado, para produtos e serviços serem
+  calculados juntos.
+- Bares e restaurantes (regime específico) não têm atalho, porque o resultado sairia como tributação normal.
+- A importação lê NF-e/NFC-e. NFS-e não tem layout único e ainda não é lida.
+
+Notas fictícias para demonstrar a importação: `exemplos/nfe-exemplo-distribuidora-regime-regular.xml` e
+`exemplos/nfce-exemplo-bordados-simples.xml`.
+
+### Índice de busca de produtos
+
+`web/assets/data/produtos.json` (cerca de 10,5 mil NCMs e 920 NBS) é gerado dos dados abertos da própria
+calculadora. Rode de novo ao trocar a versão das calculadoras:
+
+```powershell
+node tools/gerar-indice-produtos.mjs
+```
+
+Os atalhos de produtos e serviços comuns (com palavras do dia a dia) ficam em `web/assets/js/busca.js`.
+
+Código do front: `app.js` (tela e cálculo), `busca.js` (busca e tratamentos), `importar.js` (XML e planilha),
+`relatorio.js` (prévia e PDF) e `mapeamento.js` (contrato das APIs, também usado pelos testes).
+
+Exemplos prontos (botão "Ver um exemplo pronto") e os PDFs gerados a partir deles estão em `exemplos/`.
+As alíquotas efetivas do exemplo do Simples são ilustrativas.
+
+## Como os erros são tratados
+
+A interface usa os endpoints de **observabilidade** das duas APIs. Eles não rejeitam a operação inteira
+quando um item tem erro: respondem HTTP 200 com o `estadoItem` de cada item.
+
+| estadoItem | Na tela | Entra no total? |
+|---|---|---|
+| `CALCULADO` | verde | sim |
+| `CALCULO_SIMULADO` (alíquotas informadas, a partir de 2027) | azul + aviso `x-warning-dados-simulados` | sim |
+| `NAO_CALCULADO` (só no Simples; não é erro) | cinza + motivo | só a receita bruta |
+| `INCONSISTENCIA_ENTRADA` | vermelho + código, detalhe e campo destacado | não |
+| `NAO_IMPLEMENTADO` / `FALHA_TECNICA` | âmbar/vermelho | não |
+
+Quando algum item fica de fora, a tela mostra **"Total parcial: X de N itens"**. O botão
+**Recalcular só os itens válidos** reenvia apenas os itens aprovados. No regime regular, quando todos
+os itens são válidos, a interface também chama o endpoint clássico `POST /regime-geral` e libera o botão
+**Baixar XML do grupo (NF-e)**.
+
+Antes de enviar, a interface só valida o **formato** dos campos (NCM com 8 dígitos, NBS com 9, decimais
+13v2 etc.). As regras de negócio e todos os valores vêm das APIs oficiais. CST e cClassTrib, atividades
+do Simples e municípios vêm dos dados abertos das próprias APIs.
+
+## Pré-requisitos (Windows)
+
+1. Docker Desktop (já instalado).
+2. WSL2. Em um PowerShell **como administrador**, rode `wsl --install --no-distribution` e
+   **reinicie o computador**.
+3. Abra o Docker Desktop uma vez e aceite os termos.
+
+## Subir
+
+```powershell
+cd C:\Projetos\calculadoraTeste
+docker compose up -d --build
+```
+
+O primeiro build demora (baixa o Maven, gera o banco SQLite com cerca de 50 migrações e compila as duas
+APIs). Depois disso, abra `http://localhost:8000`.
+
+- O site só abre nesta máquina (`127.0.0.1:8000`). Para abrir na rede, troque a porta no `docker-compose.yml`
+  por `"8000:80"`.
+- O Swagger fica fechado ao público. Para usá-lo em desenvolvimento, ponha `GW_DOCUMENTACAO: "1"` no
+  `environment` do `gateway` e acesse `http://localhost:8000/rg/swagger-ui.html`.
+- Logs: `docker compose logs -f api-rg api-sn`
+- Parar: `docker compose down`
+
+## Gateway de validação (`gateway/server.mjs`)
+
+Fica entre o nginx e as APIs (`navegador → nginx → gateway → api-rg / api-sn`). Não tem dependências
+(Node puro) e não calcula tributo nenhum. Ele barra três entradas que as APIs oficiais aceitam, mas que
+gerariam documento fiscal rejeitado na autorização:
+
+| Código | Problema | Comportamento das APIs oficiais (1.7.2 / 1.0.2) |
+|---|---|---|
+| `GW-001` | número de item duplicado | calculava os dois; o XML saía com `nItem` repetido e passava na validação do grupo |
+| `GW-002` / `GW-003` | NCM fora de 8 dígitos / NBS fora de 9 | aceitava NCM de 7 dígitos (ex.: `8471301`) |
+| `GW-004` | item sem NCM nem NBS | calculava mesmo com tpDoc 55 |
+| `GW-005` / `GW-006` | número de item inválido / corpo acima de 5 MiB | — |
+| `GW-007` | mais de 10.000 itens na operação | sem limite: 4,5 MB de itens vazios viravam 219 MB de resposta |
+| `GW-008` | calculadora oficial não respondeu em 60 s | o pedido ficava pendurado |
+
+Nos endpoints de observabilidade, só o item com problema vira `INCONSISTENCIA_ENTRADA`. Os outros itens
+seguem para a API oficial, os ponteiros dos erros oficiais voltam para o índice original e os totais
+continuam somando só os itens calculados. No endpoint clássico `POST /regime-geral`, a operação inteira
+é recusada com 422. A descrição dos códigos `GW-*` sai pelo mesmo endpoint `.../erros?codigo=` das APIs.
+
+## Testes
+
+```powershell
+cd C:\Projetos\calculadoraTeste
+node tests/simulacoes.mjs
+```
+
+São 734 casos contra o back end rodando. Os valores esperados vêm de um oráculo próprio em decimal exato
+(BigInt), que segue o ADR003 das calculadoras (HALF_EVEN, base com 2 casas, alíquota efetiva com 4 casas,
+somas sobre valores publicados). O resultado tem que bater centavo a centavo. Os casos cobrem:
+- 600 operações aleatórias;
+- empates de arredondamento;
+- limites (13 dígitos e alíquotas com 34 casas);
+- cerca de 70 entradas inválidas ou maliciosas;
+- regimes do Simples;
+- clássico → XML → XSD;
+- 60 requisições simultâneas, operações com até 8.000 itens, CORS e path traversal.
+
+Variáveis de ambiente: `SEMENTE=7` muda a geração aleatória, `GRUPOS=rg,sn,gateway,infra` filtra os
+grupos e `VERBOSO=1` lista todos os casos.
+
+Para rodar as suítes oficiais da Receita (1.314 + 376 testes), veja o histórico do projeto: elas rodam
+num container `maven:3.9-eclipse-temurin-25` com o banco gerado copiado para `calculadora/db`.
+
+### Bateria da interface e de segurança
+
+```powershell
+cd C:\Projetos\calculadoraTeste\tests
+npm install
+cd ..
+node tests/interface.mjs
+```
+
+São 128 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
+`NAVEGADOR=...`):
+
+| Grupo | O que confere |
+|---|---|
+| `unidades` | valores em formato brasileiro, leitura de XML (com e sem prefixo de namespace, bomba de entidades, XXE, lixo, limites), colagem de planilha, busca, tratamentos sugeridos, escape de HTML |
+| `requisicoes` | o JSON que a tela manda: numeração, CST, alíquotas padrão e do item, serviço sem tipo de documento, Seletivo, 2026 sem alíquotas, Simples em texto, descrição nunca enviada |
+| `respostas` | 32 cenários aleatórios: cada valor da tela (base, CBS, IBS, carga, totais) é igual ao devolvido pela calculadora, centavo a centavo; total parcial, recálculo e relatório |
+| `ataques` | XSS em todos os campos, no XML e no nome do arquivo; localStorage corrompido ou adulterado (9 variações); valores e alíquotas inválidos; XML malicioso; colagem de 1.500 linhas; Ctrl+Enter repetido; calculadora fora do ar, 502 em HTML, 429 e lista de produtos fora do ar |
+| `http` | cabeçalhos de segurança, rotas fechadas (Swagger, api-docs, actuator, traversal, arquivos ocultos), métodos recusados, amplificação, corpo de 8 MB, JSON aninhado, rajada de 700 cálculos (429) |
+
+Variáveis: `GRUPOS=ataques,http`, `SEMENTE=7`, `VERBOSO=1`, `N_RG=50 N_SN=30` (quantidade de cenários aleatórios).
+Rode as duas baterias depois de qualquer mudança no front, no gateway ou no nginx.
+
+## Segurança
+
+- **nginx**: CSP (só scripts do próprio site), `nosniff`, sem iframe, `no-referrer`, versão oculta; só GET,
+  HEAD e POST; arquivos ocultos bloqueados; limite de 60 cálculos/s por IP (rajada de 400) com resposta 429;
+  até 100 conexões por IP; tempo-limite para cabeçalho e corpo; site publicado só em `127.0.0.1`.
+- **Gateway**: só as rotas que a tela usa ficam abertas (o resto responde 404); limites de corpo (5 MiB) e de
+  itens (10.000); tempo-limite de 60 s para a calculadora; não cai se a calculadora cair no meio de uma resposta;
+  roda sem root, com sistema de arquivos só leitura, sem capacidades extras e com teto de 512 MB.
+- **Calculadoras**: rodam sem root (usuário `calculadora`) e só são alcançáveis pela rede interna do Docker.
+- **Tela**: todo texto vindo de fora (digitado, XML, nome de arquivo, localStorage, respostas) é escapado;
+  o localStorage é validado campo a campo; XML com DOCTYPE/ENTITY é recusado antes de ser lido; limites de
+  5 MB por arquivo, 100 arquivos e 1.000 itens por importação, e 1.000 linhas por colagem; um cálculo e uma
+  importação por vez; 429/503 são repetidos com espera. Nenhum dado de cliente é guardado em servidor.
+
+## Observações de build
+
+- Os repositórios da Receita não trazem o `.jar` do Maven Wrapper, então o build usa a imagem
+  `maven:3.9-eclipse-temurin-25` e o comando `mvn` em vez do `./mvnw`.
+- A API do Simples valida CORS mesmo em requisições da mesma origem. Por isso o nginx repassa
+  `Host $http_host` e o compose define `APP_CORS_ALLOWED_ORIGINS=http://localhost:8000`. Se publicar
+  em outro domínio, troque esse valor.
+
+## Atualizar as calculadoras
+
+Troque `REF` (e `DB_REF`, se o banco mudar) em `docker-compose.yml` para a nova tag dos repositórios e rode
+`docker compose up -d --build`.
+
+## Editar o front
+
+```powershell
+cd web
+npm install
+npm run css:watch
+```
+
+- `web/assets/js/mapeamento.js`: monta os payloads, valida o formato e interpreta `estadoItem` e `erros`.
+- `web/assets/js/app.js`: tela, eventos, dados abertos, recálculo e XML.
+
+O nginx monta a pasta `web/` direto no container, então basta recarregar a página.

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NOTA FICTÍCIA, só para demonstrar a importação no simulador. Não tem validade fiscal. -->
+<NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe Id="NFe24260100000000000272650010000005671000056789" versao="4.00">
+  <ide><cUF>24</cUF><mod>65</mod><serie>1</serie><nNF>567</nNF><dhEmi>2026-02-03T15:10:00-03:00</dhEmi><cMunFG>2402006</cMunFG></ide>
+  <emit><CNPJ>00000000000272</CNPJ><xNome>BORDADOS EXEMPLO ME</xNome><enderEmit><cMun>2402006</cMun><UF>RN</UF></enderEmit><CRT>1</CRT></emit>
+  <det nItem="1"><prod><xProd>VESTIDO BORDADO ALGODAO</xProd><NCM>62044200</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>2</qCom><vProd>378.00</vProd><vDesc>18.00</vDesc></prod><imposto><ICMS><ICMSSN102><CSOSN>102</CSOSN></ICMSSN102></ICMS></imposto></det>
+  <det nItem="2"><prod><xProd>PANO DE PRATO BORDADO</xProd><NCM>63049900</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>6</qCom><vProd>60.00</vProd></prod><imposto><ICMS><ICMSSN102><CSOSN>102</CSOSN></ICMSSN102></ICMS></imposto></det>
+</infNFe></NFe>

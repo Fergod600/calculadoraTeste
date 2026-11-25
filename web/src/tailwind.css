@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer components {
+  .campo { @apply w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm focus:border-copper-500 focus:outline-none focus:ring-1 focus:ring-copper-500; }
+  .campo-erro { @apply border-red-500 bg-red-50 ring-1 ring-red-500; }
+  .rotulo { @apply mb-1 block text-xs font-medium text-slate-600; }
+  .btn { @apply inline-flex items-center gap-1 rounded px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-pri { @apply btn bg-navy-700 text-white hover:bg-navy-800; }
+  .btn-cobre { @apply btn bg-copper-600 text-white hover:bg-copper-700; }
+  .btn-sec { @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50; }
+  .selo { @apply inline-block rounded-full px-2 py-0.5 text-xs font-semibold; }
+  .passo { @apply mr-1 inline-flex h-6 w-6 items-center justify-center rounded-full bg-navy-800 text-xs font-bold text-white; }
+  .ajuda { @apply mt-1 block text-[11px] leading-snug text-slate-500; }
+  .opcao-trat { @apply flex cursor-pointer items-start gap-2 rounded border border-slate-200 px-2.5 py-1.5 text-sm hover:border-copper-300; }
+  .opcao-trat:has(input:checked) { @apply border-copper-500 bg-copper-50; }
+}
+
+/* ------------------------------------------------------------------ apresentação ao cliente */
+.relatorio { font-variant-numeric: tabular-nums; }
+.relatorio table td, .relatorio table th { @apply px-3 py-2 text-left align-top; }
+.relatorio table td.num, .relatorio table th.num { @apply text-right whitespace-nowrap; }
+.relatorio table { min-width: 520px; }
+
+@page { size: A4; margin: 12mm; }
+
+@media print {
+  body { background: #fff !important; }
+  body > *:not(#apresentacao) { display: none !important; }
+  #apresentacao { position: static !important; overflow: visible !important; background: #fff !important; padding: 0 !important; }
+  #apresentacao .nao-imprime { display: none !important; }
+  #apresentacao .folha { box-shadow: none !important; margin: 0 !important; max-width: none !important; padding: 0 !important; border: 0 !important; }
+  .quebra-evitar { break-inside: avoid; }
+  /* mais compacto no papel, para caber em uma página na maioria dos casos */
+  #apresentacao .relatorio .tabela-rolavel { overflow: visible !important; }
+  #apresentacao .relatorio { font-size: 13px; }
+  #apresentacao .relatorio .text-sm { font-size: 12.5px; line-height: 1.45; }
+  #apresentacao .relatorio table td, #apresentacao .relatorio table th { padding-top: 4px; padding-bottom: 4px; }
+  #apresentacao .relatorio > section { margin-top: 14px; }
+  #apresentacao .relatorio > header { padding-bottom: 10px; }
+  #apresentacao .relatorio h1 { font-size: 22px; }
+  #apresentacao .relatorio > footer { margin-top: 16px; padding-top: 10px; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

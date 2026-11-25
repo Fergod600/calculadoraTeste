@@ -1,0 +1,11 @@
+{
+  "name": "calculadora-teste-web",
+  "private": true,
+  "scripts": {
+    "css": "tailwindcss -i src/tailwind.css -o assets/css/site.css --minify",
+    "css:watch": "tailwindcss -i src/tailwind.css -o assets/css/site.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.16"
+  }
+}
