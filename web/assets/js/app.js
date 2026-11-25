@@ -9,6 +9,7 @@ import { buscar, acharPorCodigo, carregarIndice, formatarCodigo, rotuloIndice, t
 import { esc, aliqBR, relatorioRG, relatorioSN, htmlApresentacao } from './relatorio.js';
 import { lerNFe, baseOficial, receitaSimples, lerColagem, LIMITES } from './importar.js';
 import { valorBR, valorTela, resumir, texto } from './formato.js';
+import { VERSAO, CALCULADORAS } from './versao.js';
 
 // ============================================================ estado
 const hoje = new Date().toISOString().slice(0, 10);
@@ -1058,5 +1059,7 @@ async function statusApis() {
   $('#status-apis').innerHTML = a + b;
 }
 
+$('#rodape-versao').textContent = `Simulador v${VERSAO} · calculadoras oficiais da Receita Federal: `
+  + `Regime Regular ${CALCULADORAS.rg} · Simples Nacional ${CALCULADORAS.sn}.`;
 renderTudo();
 statusApis();

@@ -12,7 +12,9 @@
 //                cliques repetidos, calculadora fora do ar, limite de pedidos
 //   http         cabeçalhos de segurança, rotas fechadas, métodos, limites do gateway, limite de pedidos
 import puppeteer from 'puppeteer-core';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
@@ -189,6 +191,13 @@ async function grupoUnidades() {
   registrar(G, 'tratamento: queijo = cesta básica + normal; condicionais só do ramo', r.tratQueijo.opcoes.join() === '200003,000001' && !r.tratQueijo.condicionais.includes('200009'), JSON.stringify(r.tratQueijo));
   registrar(G, 'tratamento: contabilidade = normal + profissão regulamentada (condicional)', r.tratContab.opcoes.join() === '000001' && r.tratContab.condicionais.includes('200052'), JSON.stringify(r.tratContab));
   registrar(G, 'escape de HTML', r.esc === '&lt;img src=x onerror=&quot;a()&quot;&gt;&amp;&#39;', r.esc);
+  const versao = readFileSync(new URL('../VERSION', import.meta.url), 'utf8').trim();
+  const rodape = await texto('#rodape-versao');
+  const mod = await pagina.evaluate(async () => { const v = await import('/assets/js/versao.js'); return { VERSAO: v.VERSAO, ...v.CALCULADORAS }; });
+  registrar(G, 'versão: rodapé mostra a versão do produto e das calculadoras', rodape.includes('v' + versao) && rodape.includes(mod.rg) && rodape.includes(mod.sn) && mod.VERSAO === versao, rodape);
+  let coerente = '';
+  try { execFileSync(process.execPath, [fileURLToPath(new URL('../tools/versao.mjs', import.meta.url))], { stdio: 'pipe' }); } catch (e) { coerente = String(e.stderr || e.message); }
+  registrar(G, 'versão: VERSION, CHANGELOG, compose e derivados coerentes', !coerente, coerente);
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
@@ -457,6 +466,8 @@ async function grupoHttp() {
   registrar(G, 'CSP só permite scripts do próprio site', /script-src 'self'/.test(h('content-security-policy')) && !/unsafe-inline/.test(h('content-security-policy').split(';').find((p) => p.includes('script-src')) || ''), h('content-security-policy'));
   registrar(G, 'nosniff, DENY de iframe, no-referrer', h('x-content-type-options') === 'nosniff' && h('x-frame-options') === 'DENY' && h('referrer-policy') === 'no-referrer', [h('x-content-type-options'), h('x-frame-options'), h('referrer-policy')].join(' | '));
   registrar(G, 'servidor não revela versão', !/\d/.test(h('server')), h('server'));
+  const cacheJs = (await fetch(`${BASE}/assets/js/app.js`)).headers.get('cache-control') || '';
+  registrar(G, 'versão nova chega sem cache velho (Cache-Control: no-cache)', h('cache-control') === 'no-cache' && cacheJs === 'no-cache', [h('cache-control'), cacheJs].join(' | '));
   const st = async (p, o) => (await fetch(BASE + p, o)).status;
   for (const p of ['/rg/api-docs', '/rg/swagger-ui.html', '/rg/swagger-ui/index.html', '/sn/api-docs', '/rg/v3/api-docs', '/rg/actuator', '/rg/calculadora/dados-abertos/../../api-docs',
     '/rg/calculadora/dados-abertos/%2e%2e/%2e%2e/api-docs', '/.env', '/.git/config', '/rg/calculadora/pedagio']) {

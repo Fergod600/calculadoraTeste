@@ -167,16 +167,16 @@ cd ..
 node tests/interface.mjs
 ```
 
-São 128 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
+São 131 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
 `NAVEGADOR=...`):
 
 | Grupo | O que confere |
 |---|---|
-| `unidades` | valores em formato brasileiro, leitura de XML (com e sem prefixo de namespace, bomba de entidades, XXE, lixo, limites), colagem de planilha, busca, tratamentos sugeridos, escape de HTML |
+| `unidades` | valores em formato brasileiro, leitura de XML (com e sem prefixo de namespace, bomba de entidades, XXE, lixo, limites), colagem de planilha, busca, tratamentos sugeridos, escape de HTML, versão no rodapé e coerência do `tools/versao.mjs` |
 | `requisicoes` | o JSON que a tela manda: numeração, CST, alíquotas padrão e do item, serviço sem tipo de documento, Seletivo, 2026 sem alíquotas, Simples em texto, descrição nunca enviada |
 | `respostas` | 32 cenários aleatórios: cada valor da tela (base, CBS, IBS, carga, totais) é igual ao devolvido pela calculadora, centavo a centavo; total parcial, recálculo e relatório |
 | `ataques` | XSS em todos os campos, no XML e no nome do arquivo; localStorage corrompido ou adulterado (9 variações); valores e alíquotas inválidos; XML malicioso; colagem de 1.500 linhas; Ctrl+Enter repetido; calculadora fora do ar, 502 em HTML, 429 e lista de produtos fora do ar |
-| `http` | cabeçalhos de segurança, rotas fechadas (Swagger, api-docs, actuator, traversal, arquivos ocultos), métodos recusados, amplificação, corpo de 8 MB, JSON aninhado, rajada de 700 cálculos (429) |
+| `http` | cabeçalhos de segurança e de cache, rotas fechadas (Swagger, api-docs, actuator, traversal, arquivos ocultos), métodos recusados, amplificação, corpo de 8 MB, JSON aninhado, rajada de 700 cálculos (429) |
 
 Variáveis: `GRUPOS=ataques,http`, `SEMENTE=7`, `VERBOSO=1`, `N_RG=50 N_SN=30` (quantidade de cenários aleatórios).
 Rode as duas baterias depois de qualquer mudança no front, no gateway ou no nginx.
@@ -203,10 +203,43 @@ Rode as duas baterias depois de qualquer mudança no front, no gateway ou no ngi
   `Host $http_host` e o compose define `APP_CORS_ALLOWED_ORIGINS=http://localhost:8000`. Se publicar
   em outro domínio, troque esse valor.
 
+## Versionamento
+
+A versão do simulador fica no arquivo `VERSION` e aparece no rodapé da tela e no relatório do cliente.
+Assim dá para saber qual versão gerou cada PDF. O histórico fica em [`CHANGELOG.md`](CHANGELOG.md), e cada
+versão entregue vira uma tag `vX.Y.Z` no GitHub.
+
+**Qual número subir** (X.Y.Z):
+
+| Sobe | Quando | Exemplos |
+|---|---|---|
+| **X** (major) | O escritório precisa fazer algo diferente para continuar usando, ou algo deixa de existir | dados salvos no navegador deixam de valer, a forma de instalar muda, uma função é retirada |
+| **Y** (minor) | Algo novo, ou os valores calculados podem mudar | nova função na tela, nova versão das calculadoras da Receita |
+| **Z** (patch) | Correção que não muda o jeito de usar | bug corrigido, texto, ajuste visual, índice de produtos atualizado |
+
+**Como lançar uma versão:**
+
+1. Durante o trabalho, cada mudança é anotada no `CHANGELOG.md`, em **Não lançado**, nas seções
+   `Adicionado`, `Alterado`, `Corrigido`, `Removido` ou `Segurança`.
+2. Com tudo pronto, rode `node tools/versao.mjs patch` (ou `minor`/`major`). O script sobe o
+   `VERSION`, fecha o **Não lançado** com a data de hoje e regrava `web/assets/js/versao.js` e `web/package.json`.
+   Ele recusa lançar com o **Não lançado** vazio.
+3. Rode as duas baterias (`node tests/simulacoes.mjs` e `node tests/interface.mjs`). Elas precisam passar sem falhas.
+4. Faça o commit `Versão X.Y.Z`, crie a tag `vX.Y.Z` e envie ao GitHub com `git push origin main vX.Y.Z`.
+
+Rodar `node tools/versao.mjs` sem argumento só confere se tudo está coerente. A bateria da interface também faz essa conferência.
+
+O nginx envia `Cache-Control: no-cache`. Assim, depois de atualizar, os navegadores do escritório
+recebem os arquivos novos na próxima recarga, sem precisar limpar o cache.
+
 ## Atualizar as calculadoras
 
-Troque `REF` (e `DB_REF`, se o banco mudar) em `docker-compose.yml` para a nova tag dos repositórios e rode
-`docker compose up -d --build`.
+1. Troque `REF` e a tag da `image` em `docker-compose.yml` para a nova versão dos repositórios. Troque também o
+   `DB_REF` do `docker/api.Dockerfile` se o banco mudar.
+2. Rode `node tools/versao.mjs sincronizar` para levar o número novo ao rodapé e ao relatório.
+3. Rode `docker compose up -d --build` e as duas baterias.
+4. Anote em **Não lançado** e lance uma versão **minor**, porque os valores podem mudar. O script já registra
+   no CHANGELOG as novas versões das calculadoras.
 
 ## Editar o front
 

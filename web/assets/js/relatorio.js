@@ -2,6 +2,7 @@
 // as únicas contas são somas de valores já publicados (em centavos inteiros) e o percentual
 // do total sobre a base, para leitura.
 import { infoEstado, resumoItemRG, resumoItemSN, totaisRG, totaisSN } from './mapeamento.js';
+import { VERSAO, CALCULADORAS } from './versao.js';
 
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const centavos = (v) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? 0 : Math.round(Number(v) * 100));
@@ -201,8 +202,9 @@ export function htmlApresentacao(res, cliente, csts) {
 
       <footer class="mt-8 border-t border-slate-200 pt-4 text-[11px] leading-relaxed text-slate-500">
         <p>Estimativa feita com as calculadoras oficiais da Receita Federal para a Reforma Tributária do Consumo (LC 214/2025)
-        ${rg ? '— calculadora do Regime Regular, versão 1.7.2' : '— calculadora do Simples Nacional, versão 1.0.2'}. Os valores dependem dos dados
-        informados e das regras vigentes na data da emissão. Este relatório não substitui a análise da Conser para decisões da sua empresa.</p>
+        ${rg ? `— calculadora do Regime Regular, versão ${CALCULADORAS.rg}` : `— calculadora do Simples Nacional, versão ${CALCULADORAS.sn}`}. Os valores dependem dos dados
+        informados e das regras vigentes na data da emissão. Este relatório não substitui a análise da Conser para decisões da sua empresa.
+        <span data-versao>Simulador v${VERSAO}.</span></p>
         <p class="mt-2 font-medium text-navy-800">Conser Contabilidade · Rua Joaquim Gorgônio, 310, Centro, Caicó/RN · (84) 3417-2309</p>
       </footer>
     </article>`;
