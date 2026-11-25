@@ -207,9 +207,13 @@ Rode as duas baterias depois de qualquer mudança no front, no gateway ou no ngi
 
 A versão do simulador fica no arquivo `VERSION` e aparece no rodapé da tela e no relatório do cliente.
 Assim dá para saber qual versão gerou cada PDF. O histórico fica em [`CHANGELOG.md`](CHANGELOG.md), e cada
-versão entregue vira uma tag `vX.Y.Z` no GitHub.
+versão lançada vira uma tag `vX.Y.Z` no GitHub.
 
-**Qual número subir** (X.Y.Z):
+**Fase atual: desenvolvimento (0.x).** Enquanto o produto não estiver pronto e entregue, a versão começa com 0
+(0.1.0, 0.2.0, …), e mudanças que quebram o uso sobem só o **Y**. A **1.0.0** fica reservada para a
+primeira versão pronta para o escritório usar no dia a dia. Ela é lançada com `node tools/versao.mjs major`.
+
+**Qual número subir a partir da 1.0.0** (X.Y.Z):
 
 | Sobe | Quando | Exemplos |
 |---|---|---|

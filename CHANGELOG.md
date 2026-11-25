@@ -10,9 +10,9 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
-## [1.0.0] - 2026-11-25
+## [0.1.0] - 2026-11-25
 
-Primeira versão entregue à Conser Contabilidade.
+Primeira versão de desenvolvimento, usada para demonstrar o simulador à Conser Contabilidade.
 
 Calculadoras oficiais: Regime Regular 1.7.2 e Simples Nacional 1.0.2.
 
