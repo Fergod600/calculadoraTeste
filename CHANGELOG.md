@@ -10,6 +10,15 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+### Adicionado
+- `tools/verificar-atualizacoes.mjs`: avisa quando a Receita lança versão nova das calculadoras ou do banco
+  de regras e, com `--aplicar`, prepara a troca numa branch. A troca inclui rebuild, índice de produtos,
+  comparação do contrato da API e dos valores de operações típicas, as duas baterias e um relatório em `atualizacoes/`.
+- Seção "Atenção às alíquotas" no README e lembrete das alíquotas em toda verificação de atualização.
+
+### Alterado
+- O Java de cada calculadora passa a vir do `pom.xml` da versão da Receita, em vez de ficar fixo no 25.
+
 ## [0.1.0] - 2026-11-25
 
 Primeira versão de desenvolvimento, usada para demonstrar o simulador à Conser Contabilidade.
