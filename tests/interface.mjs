@@ -11,6 +11,7 @@
 //   ataques      XSS, localStorage corrompido, valores inválidos, XML malicioso, colagem gigante,
 //                cliques repetidos, calculadora fora do ar, limite de pedidos
 //   http         cabeçalhos de segurança, rotas fechadas, métodos, limites do gateway, limite de pedidos
+//   layout       desktop: duas colunas, painel fixo, aviso de resultado desatualizado, aviso em tela estreita
 import puppeteer from 'puppeteer-core';
 import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -18,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
-const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http').split(',');
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout').split(',');
 const SEMENTE = Number(process.env.SEMENTE || 20261125);
 const NAVEGADOR = process.env.NAVEGADOR || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -497,9 +498,62 @@ async function grupoHttp() {
   registrar(G, 'rajada de 700 cálculos: excesso recebe 429 e o serviço segue normal depois', n429 > 0 && rajada.every((s) => [200, 429].includes(s)) && depois.status === 200, `429=${n429} outros=${[...new Set(rajada)].join(',')} depois=${depois.status}`);
 }
 
+// ================================================================== 6. layout desktop
+async function grupoLayout() {
+  const G = 'layout';
+  const visivel = (sel) => pagina.$eval(sel, (e) => getComputedStyle(e).display !== 'none').catch(() => false);
+  const semRolagemLateral = () => pagina.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  const lista = [item({ ncm: '84713012', baseCalculo: '1000' }), ...Array.from({ length: 9 }, (_, i) => item({ ncm: '34011190', baseCalculo: String(10 + i) }))];
+  await abrirCom(estadoRG(lista, {}, { nome: 'Cliente teste' }));
+  await pagina.setViewport({ width: 1280, height: 800 });
+  await espera(300);
+  registrar(G, '1280 px: duas colunas, sem aviso de celular e sem rolagem lateral',
+    (await visivel('main')) && !(await visivel('#aviso-desktop')) && (await semRolagemLateral()), '');
+  registrar(G, 'antes de calcular: painel explica o que fazer',
+    (await visivel('#resultado-vazio')) && !(await visivel('#resultado')) && !(await visivel('#aviso-desatualizado')), '');
+  await calcularNaTela();
+  const r = await pagina.evaluate(() => {
+    const painel = document.querySelector('#painel-resultado');
+    const tabela = document.querySelector('#resultado .overflow-x-auto');
+    return {
+      dentro: painel.contains(document.querySelector('#resultado')) && painel.contains(document.querySelector('#btn-calcular')),
+      sticky: getComputedStyle(painel).position === 'sticky',
+      tabelaCabe: tabela ? tabela.scrollWidth <= tabela.clientWidth : false,
+    };
+  });
+  registrar(G, 'resultado e botão Calcular no painel fixo da direita', r.dentro && r.sticky && (await visivel('#resultado')) && !(await visivel('#resultado-vazio')), JSON.stringify(r));
+  registrar(G, '1280 px: tabela do resultado cabe no painel', r.tabelaCabe, JSON.stringify(r));
+  // rola até os últimos itens, como o contador faria numa lista longa
+  await pagina.evaluate(() => { const a = [...document.querySelectorAll('#itens article')].pop(); window.scrollTo(0, a.getBoundingClientRect().top + window.scrollY - 300); });
+  await espera(300);
+  const topo = await pagina.$eval('#painel-resultado', (e) => e.getBoundingClientRect().top);
+  registrar(G, 'painel continua à vista ao rolar a lista de itens', topo >= 0 && topo < 100, String(topo));
+  await pagina.evaluate(() => window.scrollTo(0, 0));
+  registrar(G, 'logo depois de calcular, sem aviso de resultado desatualizado', !(await visivel('#aviso-desatualizado')), '');
+  await pagina.click('#cli-obs');
+  await pagina.type('#cli-obs', 'recado');
+  await espera(200);
+  registrar(G, 'recado ao cliente não deixa o resultado desatualizado', !(await visivel('#aviso-desatualizado')), '');
+  const v = await pagina.$('[data-valor]');
+  await v.click({ clickCount: 3 });
+  await v.type('2000');
+  await espera(200);
+  registrar(G, 'mudou um valor depois de calcular: aviso de resultado desatualizado', await visivel('#aviso-desatualizado'), '');
+  await calcularNaTela();
+  registrar(G, 'calcular de novo tira o aviso', !(await visivel('#aviso-desatualizado')), '');
+  await pagina.setViewport({ width: 1920, height: 1080 });
+  await espera(300);
+  registrar(G, '1920 px: sem rolagem lateral', await semRolagemLateral(), '');
+  await pagina.setViewport({ width: 800, height: 900 });
+  await espera(300);
+  registrar(G, 'tela estreita (800 px): só o aviso "use no computador"', (await visivel('#aviso-desktop')) && !(await visivel('main')), '');
+  await pagina.setViewport({ width: 1200, height: 900 });
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
 // ------------------------------------------------------------------ execução
 const inicio = Date.now();
-const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp };
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout };
 for (const g of GRUPOS) {
   if (!mapa[g]) continue;
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }

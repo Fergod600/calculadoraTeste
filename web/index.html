@@ -12,7 +12,7 @@
 </head>
 <body class="min-h-screen bg-slate-100 font-sans text-slate-800 antialiased">
   <header class="bg-navy-800 text-white">
-    <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4">
+    <div class="mx-auto flex max-w-[1680px] items-center justify-between gap-4 px-6 py-3">
       <div class="flex items-center gap-3">
         <img src="assets/img/logo-conser.jpg" alt="Conser Contabilidade" class="h-12 w-12 rounded-full bg-white">
         <div>
@@ -24,7 +24,17 @@
     </div>
   </header>
 
-  <main class="mx-auto max-w-6xl space-y-5 px-4 py-6">
+  <!-- Feito para computador: em telas estreitas, só o aviso aparece -->
+  <section id="aviso-desktop" class="mx-auto max-w-md px-6 py-16 text-center lg:hidden">
+    <img src="assets/img/logo-conser.jpg" alt="" class="mx-auto h-16 w-16 rounded-full bg-white">
+    <h1 class="mt-4 text-xl font-bold text-navy-800">Use no computador</h1>
+    <p class="mt-2 text-sm text-slate-600">O simulador foi feito para a tela do computador ou do notebook, onde os itens e o resultado ficam lado a lado.
+      Abra este endereço num computador, ou alargue a janela do navegador.</p>
+  </section>
+
+  <main class="mx-auto hidden max-w-[1680px] grid-cols-[minmax(0,1fr)_minmax(540px,42%)] items-start gap-6 px-6 py-6 lg:grid">
+   <!-- Coluna da esquerda: dados da simulação -->
+   <div class="min-w-0 space-y-5">
     <!-- 1. Cliente -->
     <section class="rounded-md border-l-4 border-copper-500 bg-white p-4 shadow-sm">
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -77,21 +87,31 @@
       <p class="ajuda mt-2">Atalhos: <kbd class="rounded border px-1">Enter</kbd> no valor vai para o próximo item · <kbd class="rounded border px-1">Ctrl</kbd>+<kbd class="rounded border px-1">Enter</kbd> calcula.</p>
     </section>
 
-    <!-- Ações -->
-    <section class="flex flex-wrap items-center gap-2">
+   </div>
+
+   <!-- Coluna da direita: cálculo e resultado, sempre à vista -->
+   <aside id="painel-resultado" class="sticky top-4 max-h-[calc(100vh-6rem)] space-y-3 overflow-y-auto overscroll-contain rounded-md bg-slate-200/60 p-3">
+    <section class="flex flex-wrap items-center gap-2 rounded-md bg-white p-3 shadow-sm">
       <button id="btn-calcular" class="btn-pri px-6 py-3 text-base">Calcular</button>
       <button id="btn-validos" class="btn-sec hidden">Calcular sem os itens com problema</button>
       <span id="msg-acao" class="text-sm text-slate-600"></span>
     </section>
-
-    <!-- Resultado -->
+    <div id="aviso-desatualizado" class="hidden rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <b>Os dados mudaram depois do cálculo.</b> O resultado abaixo ainda é o anterior: clique em <b>Calcular</b> para atualizar.
+    </div>
+    <section id="resultado-vazio" class="rounded-md border-2 border-dashed border-slate-300 bg-white/70 p-6 text-center text-sm text-slate-500">
+      <p class="font-semibold text-navy-800"><span class="passo">4</span> Resultado</p>
+      <p class="mt-2">Preencha os itens ao lado e clique em <b>Calcular</b> (ou <kbd class="rounded border px-1">Ctrl</kbd>+<kbd class="rounded border px-1">Enter</kbd>).</p>
+      <p class="mt-1">O resultado aparece aqui, sem sair da lista de itens.</p>
+    </section>
     <section id="resultado" class="hidden space-y-3"></section>
+   </aside>
 
     <datalist id="dl-cclasstrib-todos"></datalist>
   </main>
 
   <footer class="border-t border-slate-200 bg-white">
-    <div class="mx-auto flex max-w-6xl flex-wrap justify-between gap-2 px-4 py-4 text-xs text-slate-500">
+    <div class="mx-auto flex max-w-[1680px] flex-wrap justify-between gap-2 px-6 py-4 text-xs text-slate-500">
       <span>Conser Contabilidade · Rua Joaquim Gorgônio, 310, Centro, Caicó/RN · (84) 3417-2309</span>
       <span id="rodape-versao">Valores calculados pelas calculadoras oficiais da Receita Federal.</span>
     </div>

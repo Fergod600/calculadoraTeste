@@ -76,7 +76,19 @@ function normalizar(s) {
   };
 }
 
-function salvar() { try { localStorage.setItem(CHAVE, JSON.stringify(S)); } catch { /* sem storage */ } }
+function salvar() {
+  try { localStorage.setItem(CHAVE, JSON.stringify(S)); } catch { /* sem storage */ }
+  avisoDesatualizado();
+}
+
+// Resultado ao lado dos itens: se algo do cálculo mudar depois de calcular, avisa que o resultado é o anterior.
+const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens });
+function avisoDesatualizado() {
+  const el = document.getElementById('aviso-desatualizado');
+  if (!el) return;
+  const velho = !!(resultado?.assinatura && resultado.modo === S.modo && resultado.assinatura !== assinatura());
+  el.classList.toggle('hidden', !velho);
+}
 function carregar() { try { return JSON.parse(localStorage.getItem(CHAVE)); } catch { return null; } }
 
 let S = normalizar(carregar()) || estadoInicial();
@@ -722,8 +734,9 @@ async function calcularAgora(somenteIndices) {
     }
     $('#msg-acao').textContent = '';
     await renderItens();
+    resultado.assinatura = assinatura();
     renderResultado();
-    $('#resultado').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('#painel-resultado').scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) {
     $('#msg-acao').innerHTML = `<span class="text-red-700">Não foi possível falar com a calculadora (${esc(e.message)}). Os serviços estão ligados?</span>`;
   } finally {
@@ -809,14 +822,17 @@ function detalhesTecnicos(interp, aviso, indices, rg) {
 function renderResultado() {
   const box = $('#resultado');
   const btnValidos = $('#btn-validos');
-  if (!resultado || resultado.modo !== S.modo) { box.classList.add('hidden'); btnValidos.classList.add('hidden'); return; }
+  avisoDesatualizado();
+  const vazio = !resultado || resultado.modo !== S.modo;
+  $('#resultado-vazio').classList.toggle('hidden', !vazio);
+  if (vazio) { box.classList.add('hidden'); btnValidos.classList.add('hidden'); return; }
   const { interp, aviso, indices, soValidos } = resultado;
   const rg = S.modo === 'rg';
   const n = interp.total;
   const banner = !interp.validos
     ? '<div class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900"><b>Nenhum item foi calculado.</b> Veja as mensagens em vermelho nos itens, corrija e calcule de novo.</div>'
     : interp.parcial
-      ? `<div class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><b>${interp.validos} de ${n} itens foram calculados.</b> Os itens com problema estão em vermelho acima. Corrija e calcule de novo, ou use "Calcular sem os itens com problema".</div>`
+      ? `<div class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><b>${interp.validos} de ${n} itens foram calculados.</b> Os itens com problema estão em vermelho na lista ao lado. Corrija e calcule de novo, ou use "Calcular sem os itens com problema".</div>`
       : `<div class="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"><b>Pronto!</b> ${n === 1 ? 'O item foi calculado' : `Todos os ${n} itens foram calculados`} pela calculadora oficial. Confira e clique em <b>Apresentar ao cliente</b>.</div>`;
   let previa = '';
   if (interp.validos) {
@@ -832,7 +848,7 @@ function renderResultado() {
       <button id="btn-apresentar" class="btn-cobre whitespace-nowrap px-5 py-3 text-base">Apresentar ao cliente</button>
     </div>` : '';
   box.innerHTML = `
-    <h2 class="font-semibold text-navy-800"><span class="passo">4</span> Resultado</h2>
+    <h2 class="px-1 font-semibold text-navy-800"><span class="passo">4</span> Resultado</h2>
     ${soValidos ? '<div class="rounded-md bg-slate-200 p-2 text-xs text-slate-700">Resultado só com os itens válidos.</div>' : ''}
     ${banner}${previa}${apresentar}
     ${detalhesTecnicos(interp, aviso, indices, rg)}`;

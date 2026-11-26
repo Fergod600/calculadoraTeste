@@ -14,6 +14,11 @@ O front (`web/`) está personalizado para a Conser: logo, cores azul-marinho e c
 
 ### Como usar (uma tela só)
 
+A tela é feita para **computador ou notebook**, com largura a partir de 1280 px. Os dados ficam na coluna da esquerda e o
+**resultado fica num painel fixo à direita**, junto com o botão **Calcular**. Assim dá para mexer nos itens vendo o
+resultado ao lado. Quando algo do cálculo muda depois de calcular, o painel avisa que o resultado é o anterior. Em telas
+com menos de 1024 px, como celular ou janela estreita, aparece só o aviso "Use no computador".
+
 1. **Cliente**: nome, CNPJ opcional e responsável. Ao importar uma nota, nome e CNPJ vêm do emitente.
 2. **Empresa e venda**: Lucro Presumido/Real ou Simples, ano (2026 a 2028), cidade e para quem vende. No Simples:
    atividade e alíquotas efetivas de CBS e IBS do PGDAS-D, que valem para todos os itens. Em **Mais opções da
@@ -167,7 +172,7 @@ cd ..
 node tests/interface.mjs
 ```
 
-São 131 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
+São 143 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
 `NAVEGADOR=...`):
 
 | Grupo | O que confere |
@@ -177,6 +182,7 @@ São 131 casos que abrem a tela num navegador de verdade (Edge ou Chrome instala
 | `respostas` | 32 cenários aleatórios: cada valor da tela (base, CBS, IBS, carga, totais) é igual ao devolvido pela calculadora, centavo a centavo; total parcial, recálculo e relatório |
 | `ataques` | XSS em todos os campos, no XML e no nome do arquivo; localStorage corrompido ou adulterado (9 variações); valores e alíquotas inválidos; XML malicioso; colagem de 1.500 linhas; Ctrl+Enter repetido; calculadora fora do ar, 502 em HTML, 429 e lista de produtos fora do ar |
 | `http` | cabeçalhos de segurança e de cache, rotas fechadas (Swagger, api-docs, actuator, traversal, arquivos ocultos), métodos recusados, amplificação, corpo de 8 MB, JSON aninhado, rajada de 700 cálculos (429) |
+| `layout` | desktop em 1280 e 1920 px: duas colunas sem rolagem lateral, painel fixo com Calcular e resultado, tabela cabendo no painel, aviso de resultado desatualizado (e o recado ao cliente sem disparar o aviso), aviso "use no computador" em 800 px |
 
 Variáveis: `GRUPOS=ataques,http`, `SEMENTE=7`, `VERBOSO=1`, `N_RG=50 N_SN=30` (quantidade de cenários aleatórios).
 Rode as duas baterias depois de qualquer mudança no front, no gateway ou no nginx.

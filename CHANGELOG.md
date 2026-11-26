@@ -11,6 +11,11 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 ## [Não lançado]
 
 ### Adicionado
+- Layout para computador: dados à esquerda e, à direita, um painel fixo com o botão Calcular e o resultado,
+  sempre à vista enquanto os itens são editados.
+- Aviso no painel quando os dados mudam depois do cálculo ("o resultado abaixo ainda é o anterior").
+- Em telas com menos de 1024 px aparece só o aviso "Use no computador".
+- Bateria da interface com o grupo `layout` (12 casos; 143 no total).
 - `tools/verificar-atualizacoes.mjs`: avisa quando a Receita lança versão nova das calculadoras ou do banco
   de regras e, com `--aplicar`, prepara a troca numa branch. A troca inclui rebuild, índice de produtos,
   comparação do contrato da API e dos valores de operações típicas, as duas baterias e um relatório em `atualizacoes/`.

@@ -22,6 +22,11 @@
 .relatorio table td, .relatorio table th { @apply px-3 py-2 text-left align-top; }
 .relatorio table td.num, .relatorio table th.num { @apply text-right whitespace-nowrap; }
 .relatorio table { min-width: 520px; }
+/* Prévia no painel da direita (desktop): a tabela cabe na coluna, com menos espaço entre as colunas.
+   O relatório do cliente (#apresentacao) e o PDF continuam como estão. */
+#resultado .relatorio table { min-width: 0; width: 100%; }
+#resultado .relatorio table td, #resultado .relatorio table th { @apply px-2; }
+#resultado .relatorio table td:first-child, #resultado .relatorio table th:first-child { @apply pl-0; }
 
 @page { size: A4; margin: 12mm; }
 
