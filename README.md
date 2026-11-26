@@ -45,6 +45,24 @@ com menos de 1024 px, como celular ou janela estreita, aparece só o aviso "Use 
    com cliente, data, versões, item a item e total. Ele usa ponto e vírgula e vírgula decimal, então abre direto no
    Excel em português. Descrições que parecem fórmula (`=`, `+`, `-`, `@`) viram texto.
 
+**Hoje × com a reforma** (Lucro Presumido e Lucro Real). Na seção 2, em "Impostos de hoje", ficam o regime de
+PIS/Cofins (Presumido: 0,65% + 3%; Real: 1,65% + 7,6%) e o ICMS e o ISS de hoje em %. Depois do cálculo, o painel mostra
+quanto a venda paga hoje (PIS, Cofins, IPI, ICMS, ISS) e quanto pagaria no ano simulado (CBS, IBS e Seletivo da
+calculadora oficial, mais o ICMS e o ISS que continuam). Mostra também a diferença em reais e a carga sobre a venda.
+O mesmo quadro vai para o relatório do cliente e para a planilha.
+- **Transição** (EC 132/2023 e LC 214/2025):
+  - **2026:** é teste (CBS 0,9% e IBS 0,1% compensados com PIS/Cofins), então a conta não muda.
+  - **2027 e 2028:** PIS e Cofins acabam, o IPI é zerado (exceto Zona Franca de Manaus), entra o Seletivo, e ICMS e ISS continuam inteiros.
+- **Impostos de hoje exatos:** ao importar a nota, cada item traz o PIS, a Cofins, o ICMS, o IPI e o ISS destacados e o
+  valor da venda. Também dá para digitar os valores em "Mais opções do item". Sem isso, o valor é **estimado** pelas
+  alíquotas da operação, sem o ICMS na base de PIS/Cofins (Tema 69). Itens com benefício hoje (cesta básica,
+  monofásico, ST) só ficam certos com a nota ou digitados, e o painel avisa.
+- **Sem créditos:** nenhum dos dois lados desconta créditos de compras.
+- **Sem recalcular:** mudar os impostos de hoje atualiza o comparativo, porque eles não alteram o cálculo da Receita.
+- **Simples Nacional:** ainda não tem comparativo, porque depende da partilha do DAS.
+
+Com o comparativo, o relatório do cliente pode ocupar 2 páginas A4.
+
 **Simulações salvas.** **Salvar** (ou <kbd>Ctrl</kbd>+<kbd>S</kbd>), no topo, guarda a simulação da tela neste
 computador. Ela fica no navegador (localStorage), sem servidor. O topo mostra se a simulação é nova, quando foi
 salva ou se tem **alterações não salvas**. **Simulações salvas** abre a lista com busca por cliente ou CNPJ e o
@@ -183,7 +201,7 @@ cd ..
 node tests/interface.mjs
 ```
 
-São 165 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
+São 181 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
 `NAVEGADOR=...`):
 
 | Grupo | O que confere |
@@ -194,6 +212,7 @@ São 165 casos que abrem a tela num navegador de verdade (Edge ou Chrome instala
 | `ataques` | XSS em todos os campos, no XML e no nome do arquivo; localStorage corrompido ou adulterado (9 variações); valores e alíquotas inválidos; XML malicioso; colagem de 1.500 linhas; Ctrl+Enter repetido; calculadora fora do ar, 502 em HTML, 429 e lista de produtos fora do ar |
 | `http` | cabeçalhos de segurança e de cache, rotas fechadas (Swagger, api-docs, actuator, traversal, arquivos ocultos), métodos recusados, amplificação, corpo de 8 MB, JSON aninhado, rajada de 700 cálculos (429) |
 | `layout` | desktop em 1280 e 1920 px: duas colunas sem rolagem lateral, painel fixo com Calcular e resultado, tabela cabendo no painel, aviso de resultado desatualizado (e o recado ao cliente sem disparar o aviso), aviso "use no computador" em 800 px |
+| `comparativo` | contas do hoje × reforma (Presumido, Real, serviço com ISS, 2026 sem mudança, item fora da conta, impostos da nota, valores inválidos), painel, atualização sem novo cálculo, relatório sem orientações internas, planilha, XML preenchendo os impostos, estado antigo e Simples |
 | `salvas` | salvar (Ctrl+S) com o resumo do cálculo, status nova/salva/alterada, lista com busca por nome e CNPJ e nome com HTML escapado, começar do zero e reabrir sem a alteração não salva, planilha CSV (BOM, separadores, coluna do Seletivo, fórmula neutralizada), excluir, importar arquivo, arquivo inválido ou malicioso, lista corrompida no navegador, limite de 300 |
 
 Variáveis: `GRUPOS=ataques,http`, `SEMENTE=7`, `VERBOSO=1`, `N_RG=50 N_SN=30` (quantidade de cenários aleatórios).

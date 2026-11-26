@@ -139,7 +139,7 @@ const num = (c) => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2,
 const carga = (parte, todo) => (todo > 0 ? ((parte / todo) * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
 const dataBR = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
 
-export function planilhaCSV(res, cliente) {
+export function planilhaCSV(res, cliente, cmp = null) {
   const rg = res.modo === 'rg';
   const nomeItem = (it, i) => String(it?.descricao || '').trim() || `Item ${i + 1}`;
   const cab = [
@@ -186,6 +186,23 @@ export function planilhaCSV(res, cliente) {
       linhas.push([nome, cod, situacao, num(b), num(c), num(i), carga(c + i, b)]);
     }
     linhas.push(['Total', '', '', num(tb), num(tc), num(ti), carga(tc + ti, tb)]);
+  }
+  // Comparativo hoje × com a reforma (regime regular), quando houver
+  if (cmp && cmp.venda > 0) {
+    const n = cmp.noAno, h = cmp.hoje, a = cmp.ano;
+    linhas.push([], [`Hoje × com a reforma (${a})`], ['Tributo', 'Hoje (R$)', `Em ${a} (R$)`],
+      ['PIS + Cofins', num(h.pis + h.cofins), num(n.pis + n.cofins)],
+      ['IPI', num(h.ipi), num(n.ipi)],
+      ['ICMS', num(h.icms), num(n.icms)],
+      ['ISS', num(h.iss), num(n.iss)],
+      ['CBS', '', num(n.cbs)],
+      ['IBS', '', num(n.ibs)],
+      ['Imposto Seletivo', '', num(n.is)],
+      ['Total', num(cmp.totalHoje), num(cmp.totalAno)],
+      ['Diferença', '', num(cmp.diferenca)],
+      [`Carga sobre a venda de ${num(cmp.venda)} (%)`, carga(cmp.totalHoje, cmp.venda), carga(cmp.totalAno, cmp.venda)],
+      [cmp.teste ? `Em ${a} a CBS e o IBS são de teste e compensados com PIS/Cofins.` : 'PIS/Cofins deixam de existir e o IPI é zerado em 2027 (exceto Zona Franca de Manaus); ICMS e ISS continuam até 2028.'],
+      [`Impostos de hoje: ${cmp.exatos} item(ns) informado(s) e ${cmp.estimados} estimado(s). Sem créditos de compras nos dois lados.`]);
   }
   return `﻿${[...cab, ...linhas].map(linha).join('\r\n')}\r\n`;
 }

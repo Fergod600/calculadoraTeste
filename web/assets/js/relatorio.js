@@ -144,7 +144,68 @@ export function relatorioSN(res) {
   };
 }
 
-export function htmlApresentacao(res, cliente, csts) {
+/**
+ * Comparativo "hoje × com a reforma" (veja comparativo.js). Usado na prévia e no relatório do cliente.
+ * { cliente: true } tira as orientações para o contador (o que fazer para ficar exato).
+ */
+export function comparativoHTML(cmp, { cliente = false } = {}) {
+  if (!cmp || cmp.venda <= 0) return '';
+  const a = cmp.ano;
+  const h = cmp.hoje;
+  const n = cmp.noAno;
+  const val = (c, mostrar = true) => (mostrar ? reais(c) : '<span class="text-slate-400">—</span>');
+  const linha = (rotulo, hoje, ano, nota = '') => `
+    <tr class="border-b border-slate-200"><td>${rotulo}${nota ? `<div class="nota-cmp text-[11px] leading-snug text-slate-500">${nota}</div>` : ''}</td><td class="num">${hoje}</td><td class="num">${ano}</td></tr>`;
+  const linhas = [
+    linha('PIS + Cofins', val(h.pis + h.cofins), cmp.teste ? val(n.pis + n.cofins) : val(0, false), cmp.teste ? '' : 'deixam de existir em 2027 (no lugar entra a CBS)'),
+    h.ipi ? linha('IPI', val(h.ipi), cmp.teste ? val(n.ipi) : val(0, false), cmp.teste ? '' : 'zerado em 2027, exceto produtos da Zona Franca de Manaus') : '',
+    // ICMS e ISS só aparecem se houver valor (zerados nos dois lados só ocupariam espaço)
+    h.icms || n.icms ? linha('ICMS', val(h.icms), val(n.icms), cmp.teste ? '' : 'continua igual até 2028 e diminui de 2029 a 2032') : '',
+    h.iss || n.iss ? linha('ISS', val(h.iss), val(n.iss), cmp.teste ? '' : 'continua igual até 2028 e diminui de 2029 a 2032') : '',
+    cmp.teste ? '' : linha('CBS (federal)', val(0, false), val(n.cbs)),
+    cmp.teste ? '' : linha('IBS (estado e município)', val(0, false), val(n.ibs)),
+    !cmp.teste && n.is ? linha('Imposto Seletivo', val(0, false), val(n.is)) : '',
+  ].join('');
+  const dif = cmp.diferenca;
+  const manchete = cmp.teste
+    ? `Em ${a}, a conta da empresa <b>não muda</b>: a CBS (0,9%) e o IBS (0,1%) são de teste e compensados com PIS e Cofins.`
+    : dif === 0
+      ? `Em ${a}, os tributos sobre esta venda ficariam <b>iguais</b> aos de hoje.`
+      : `Em ${a}, esta venda pagaria <b class="${dif > 0 ? 'text-red-700' : 'text-emerald-700'}">${reais(Math.abs(dif))} ${dif > 0 ? 'a mais' : 'a menos'}</b> de tributos sobre o consumo: de ${reais(cmp.totalHoje)} para ${reais(cmp.totalAno)}.`;
+  const origem = [];
+  if (cmp.exatos) origem.push(`${cmp.exatos} ${cmp.exatos === 1 ? 'item com os impostos informados' : 'itens com os impostos informados'} (da nota fiscal ou digitados)`);
+  if (cmp.estimados) {
+    const reg = cmp.regime === 'real' ? 'Lucro Real' : cmp.regime === 'presumido' ? 'Lucro Presumido' : 'sem PIS/Cofins';
+    const partes = [reg];
+    if (cmp.aliqICMS) partes.push(`ICMS ${cmp.aliqICMS.toLocaleString('pt-BR')}%`);
+    if (cmp.aliqISS) partes.push(`ISS ${cmp.aliqISS.toLocaleString('pt-BR')}%`);
+    origem.push(`${cmp.estimados} ${cmp.estimados === 1 ? 'item estimado' : 'itens estimados'} (${partes.join(', ')})`);
+  }
+  const avisos = cliente ? [] : [
+    cmp.estimados && cmp.semPisCofins ? 'PIS/Cofins de hoje não informado: escolha o regime em "Impostos de hoje" para comparar.' : '',
+    cmp.semICMSISS ? 'ICMS e ISS de hoje não informados. A diferença não muda (eles continuam iguais até 2028), mas a carga total aparece menor que a real.' : '',
+    cmp.estimados ? 'Itens com benefício hoje (cesta básica com PIS/Cofins zero, monofásico, substituição tributária) ficam exatos importando a nota ou informando os impostos em "Mais opções do item".' : '',
+  ].filter(Boolean);
+  return `
+    <div class="comparativo">
+      <h3 class="text-sm font-bold uppercase tracking-wide text-navy-800">Hoje × com a reforma (${a})</h3>
+      <p class="mt-1 text-sm text-slate-700">${manchete}</p>
+      <table class="mt-3 w-full text-sm">
+        <thead><tr class="border-b-2 border-navy-800 text-xs uppercase tracking-wide text-navy-800">
+          <th>Tributo</th><th class="num">Hoje</th><th class="num">Em ${a}</th>
+        </tr></thead>
+        <tbody>${linhas}</tbody>
+        <tfoot>
+          <tr class="font-semibold text-navy-800"><td>Total</td><td class="num">${reais(cmp.totalHoje)}</td><td class="num">${reais(cmp.totalAno)}</td></tr>
+          <tr class="text-slate-600"><td>Carga sobre a venda de ${reais(cmp.venda)}</td><td class="num">${porcento(cmp.totalHoje, cmp.venda)}</td><td class="num">${porcento(cmp.totalAno, cmp.venda)}</td></tr>
+        </tfoot>
+      </table>
+      <p class="mt-2 text-[11px] leading-snug text-slate-500">${cmp.base && cmp.base !== cmp.venda ? `O valor da venda (${reais(cmp.venda)}) inclui impostos que não entram na base da CBS/IBS (${reais(cmp.base)}), como ICMS e IPI. ` : ''}Impostos de hoje: ${origem.join('; ')}. Os dois lados não descontam créditos de compras.</p>
+      ${avisos.length ? `<ul class="mt-2 list-disc space-y-0.5 pl-5 text-xs text-amber-800">${avisos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    </div>`;
+}
+
+export function htmlApresentacao(res, cliente, csts, cmp = null) {
   const rg = res.modo === 'rg';
   const r = rg ? relatorioRG(res, csts) : relatorioSN(res);
   const cli = cliente;
@@ -182,6 +243,8 @@ export function htmlApresentacao(res, cliente, csts) {
       ${res.interp.parcial ? `<p class="mt-4 rounded border border-copper-200 bg-copper-50 p-3 text-sm text-copper-900">${res.interp.validos} de ${res.interp.total} itens entraram nesta conta. Os demais estão listados no fim do relatório.</p>` : ''}
 
       <section class="tabela-rolavel mt-6 quebra-evitar overflow-x-auto">${r.tabela}</section>
+
+      ${cmp && cmp.venda > 0 ? `<section class="mt-6 quebra-evitar">${comparativoHTML(cmp, { cliente: true })}</section>` : ''}
 
       ${cli.obs ? `
       <section class="mt-6 quebra-evitar border-l-4 border-copper-500 bg-slate-50 p-4">

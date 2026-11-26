@@ -12,6 +12,7 @@
 //                cliques repetidos, calculadora fora do ar, limite de pedidos
 //   http         cabeçalhos de segurança, rotas fechadas, métodos, limites do gateway, limite de pedidos
 //   layout       desktop: duas colunas, painel fixo, aviso de resultado desatualizado, aviso em tela estreita
+//   comparativo  hoje × reforma: contas (presumido, real, serviço, 2026, nota), painel, relatório, planilha, XML, Simples
 //   salvas       simulações salvas (salvar, status, lista, busca, abrir, excluir, arquivo), planilha CSV, dados corrompidos
 import puppeteer from 'puppeteer-core';
 import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -22,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
-const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas').split(',');
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo').split(',');
 const SEMENTE = Number(process.env.SEMENTE || 20261125);
 const NAVEGADOR = process.env.NAVEGADOR || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -262,7 +263,8 @@ async function grupoRequisicoes() {
 const centavosApi = (v) => Math.round(Number(v) * 100);
 const centavosTela = (v) => Math.round(Number(String(v).replace(/[R$\s.]/g, '').replace(',', '.')) * 100);
 async function tabelaTela() {
-  return pagina.$$eval('#resultado .relatorio table tr', (trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.innerText.split('\n')[0].trim())).filter((l) => l.length));
+  // só a tabela do resultado (a primeira); o comparativo hoje × reforma tem a sua própria
+  return pagina.$eval('#resultado .relatorio table', (t) => [...t.querySelectorAll('tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.innerText.split('\n')[0].trim())).filter((l) => l.length));
 }
 async function grupoRespostas() {
   const G = 'respostas';
@@ -678,9 +680,99 @@ async function grupoSalvas() {
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
+// ================================================================== 8. comparativo hoje × reforma
+async function grupoComparativo() {
+  const G = 'comparativo';
+  await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '1000' })]));
+
+  // ---- conta pura (compararRG) com respostas montadas à mão
+  const u = await pagina.evaluate(async () => {
+    const { compararRG } = await import('/assets/js/comparativo.js');
+    const trib = (bc, cbs, ibs, is) => ({ IBSCBS: { vBC: bc, gCBS: { vCBS: cbs }, gIBSUF: {}, vIBS: ibs }, ...(is ? { IS: { vIS: is } } : {}) });
+    const res = (itens, data = '2027-03-10') => ({
+      cab: { data },
+      indices: itens.map((_, i) => i),
+      itensEnviados: itens.map((x) => x.it),
+      interp: { itens: itens.map((x, i) => ({ indice: i, estado: x.t ? 'CALCULO_SIMULADO' : 'INCONSISTENCIA_ENTRADA', tribCalc: x.t || null })) },
+    });
+    const prod = { it: { ncm: '84713012', baseCalculo: '1000' }, t: trib('1000.00', '88.00', '1.00') };
+    const serv = { it: { nbs: '113022100', baseCalculo: '500' }, t: trib('500.00', '44.00', '0.50') };
+    const ruim = { it: { ncm: '02013000', baseCalculo: '300' }, t: null };
+    const nota = { it: { ncm: '22030000', baseCalculo: '81.18', valorVenda: '90,00', hojePIS: '0,00', hojeCofins: '0,00', hojeICMS: '16,20', hojeIPI: '0,00' }, t: trib('81.18', '7.14', '0.08', '7.38') };
+    return {
+      presumido: compararRG(res([prod]), null, { hojeRegime: 'presumido', hojeICMS: '18', hojeISS: '' }),
+      real: compararRG(res([prod]), null, { hojeRegime: 'real', hojeICMS: '18', hojeISS: '' }),
+      servico: compararRG(res([serv]), null, { hojeRegime: 'presumido', hojeICMS: '18', hojeISS: '5' }),
+      teste2026: compararRG(res([prod], '2026-12-10'), null, { hojeRegime: 'presumido', hojeICMS: '18', hojeISS: '' }),
+      foraDaConta: compararRG(res([prod, ruim]), null, { hojeRegime: 'presumido', hojeICMS: '', hojeISS: '' }),
+      daNota: compararRG(res([nota]), null, { hojeRegime: 'real', hojeICMS: '18', hojeISS: '' }),
+      lixo: compararRG(res([prod]), null, { hojeRegime: '<script>', hojeICMS: 'abc', hojeISS: '150' }),
+    };
+  });
+  const p = u.presumido;
+  registrar(G, 'Lucro Presumido: ICMS 18% e PIS/Cofins 0,65% + 3% sem o ICMS na base',
+    p.hoje.icms === 18000 && p.hoje.pis === 533 && p.hoje.cofins === 2460 && p.totalHoje === 20993 && p.estimados === 1, JSON.stringify(p.hoje));
+  registrar(G, '2027: PIS/Cofins saem, CBS/IBS entram, ICMS continua; diferença = total novo − total de hoje',
+    p.noAno.pis === 0 && p.noAno.cbs === 8800 && p.noAno.ibs === 100 && p.noAno.icms === 18000 && p.totalAno === 26900 && p.diferenca === 26900 - 20993, JSON.stringify({ noAno: p.noAno, dif: p.diferenca }));
+  registrar(G, 'Lucro Real: PIS 1,65% e Cofins 7,6%', u.real.hoje.pis === 1353 && u.real.hoje.cofins === 6232, JSON.stringify(u.real.hoje));
+  registrar(G, 'serviço: ISS no lugar do ICMS', u.servico.hoje.iss === 2500 && u.servico.hoje.icms === 0 && u.servico.hoje.pis === 325, JSON.stringify(u.servico.hoje));
+  registrar(G, '2026: ano de teste, a conta não muda (diferença zero)', u.teste2026.teste && u.teste2026.diferenca === 0 && u.teste2026.totalAno === u.teste2026.totalHoje, JSON.stringify({ dif: u.teste2026.diferenca }));
+  registrar(G, 'item com erro fica fora dos dois lados', u.foraDaConta.venda === 100000 && u.foraDaConta.itens.length === 1, JSON.stringify({ venda: u.foraDaConta.venda }));
+  const n = u.daNota;
+  registrar(G, 'impostos da nota são usados como estão (monofásico com PIS/Cofins zero) e a venda é a da nota',
+    n.exatos === 1 && n.estimados === 0 && n.hoje.pis + n.hoje.cofins === 0 && n.hoje.icms === 1620 && n.venda === 9000 && n.base === 8118 && n.noAno.is === 738, JSON.stringify({ hoje: n.hoje, venda: n.venda, base: n.base }));
+  registrar(G, 'alíquotas inválidas (texto, acima de 100%, regime desconhecido) viram zero',
+    u.lixo.hoje.icms === 0 && u.lixo.hoje.pis === 0 && u.lixo.semPisCofins === 1, JSON.stringify(u.lixo.hoje));
+
+  // ---- na tela
+  await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '1000', descricao: 'Notebook' })], { hojeRegime: 'presumido', hojeICMS: '18', hojeISS: '' }));
+  await calcularNaTela();
+  const c1 = await texto('#comparativo');
+  registrar(G, 'painel mostra o comparativo com a diferença em reais', /Hoje × com a reforma \(2027\)/i.test(c1) && /R\$ 59,07 a mais/.test(c1) && /R\$ 209,93/.test(c1), c1.slice(0, 260));
+  await pagina.click('#cab-hojeICMS', { clickCount: 3 });
+  await pagina.type('#cab-hojeICMS', '12');
+  await espera(300);
+  const c2 = await texto('#comparativo');
+  registrar(G, 'mudar o ICMS de hoje atualiza o comparativo sem pedir novo cálculo',
+    /R\$ 120,00/.test(c2) && !(await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none')), c2.slice(0, 200));
+  await pagina.click('#btn-apresentar');
+  await espera(400);
+  const ap = await texto('#apresentacao');
+  registrar(G, 'relatório do cliente traz o comparativo, sem as orientações para o contador',
+    /Hoje × com a reforma/i.test(ap) && !/Mais opções do item/.test(ap) && !/escolha o regime/.test(ap), ap.slice(0, 120));
+  await pagina.click('#btn-fechar-apresentacao');
+  const csv = await pagina.evaluate(async () => {
+    let conteudo = '';
+    const original = URL.createObjectURL;
+    URL.createObjectURL = (b) => { b.text().then((t) => { conteudo = t; }); return 'blob:teste'; };
+    document.querySelector('[data-acao="planilha"]').click();
+    await new Promise((r) => setTimeout(r, 300));
+    URL.createObjectURL = original;
+    return conteudo;
+  });
+  registrar(G, 'planilha traz o bloco hoje × reforma', /Hoje × com a reforma \(2027\)/.test(csv) && /^Diferença;;/m.test(csv), csv.split('\r\n').slice(-12).join(' | '));
+
+  // ---- nota fiscal: impostos de hoje vêm do XML
+  await abrirCom(undefined);
+  await (await pagina.$('#arq-xml')).uploadFile(new URL('../exemplos/nfe-exemplo-distribuidora-regime-regular.xml', import.meta.url).pathname.replace(/^\/([A-Z]:)/i, '$1'));
+  await pagina.waitForFunction(() => /Importei/.test(document.querySelector('#msg-import').innerText), { timeout: 60000 });
+  const itensNota = await pagina.evaluate(() => JSON.parse(localStorage.getItem('conser-simulador-rtc')).rg.itens.map((i) => [i.hojeICMS, i.hojeIPI, i.valorVenda]));
+  registrar(G, 'importar XML preenche ICMS, IPI e valor da venda de cada item', itensNota.some((x) => x[1] === '150,00') && itensNota.every((x) => x[0] && x[2]), JSON.stringify(itensNota));
+
+  // ---- estados antigos e Simples
+  const antigo = estadoRG([item({ ncm: '84713012', baseCalculo: '10' })]);
+  delete antigo.rg.cab.hojeRegime;
+  await abrirCom(antigo);
+  registrar(G, 'simulação salva antes do comparativo abre com Lucro Presumido como padrão', (await pagina.$eval('#cab-hojeRegime', (e) => e.value)) === 'presumido', '');
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100' }]));
+  await calcularNaTela();
+  registrar(G, 'no Simples, o painel avisa que o comparativo ainda é só do regime regular', /só para Lucro Presumido e Lucro Real/.test(await texto('#resultado')) && !(await pagina.$('#comparativo')), '');
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
 // ------------------------------------------------------------------ execução
 const inicio = Date.now();
-const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas };
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo };
 for (const g of GRUPOS) {
   if (!mapa[g]) continue;
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }

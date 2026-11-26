@@ -6,11 +6,12 @@ import {
   resumoItemRG, resumoItemSN, totaisRG, totaisSN, ponteiroParaCampo,
 } from './mapeamento.js';
 import { buscar, acharPorCodigo, carregarIndice, formatarCodigo, rotuloIndice, tratamentosPara } from './busca.js';
-import { esc, aliqBR, relatorioRG, relatorioSN, htmlApresentacao } from './relatorio.js';
+import { esc, aliqBR, relatorioRG, relatorioSN, htmlApresentacao, comparativoHTML } from './relatorio.js';
 import { lerNFe, baseOficial, receitaSimples, lerColagem, LIMITES } from './importar.js';
 import { valorBR, valorTela, resumir, texto } from './formato.js';
 import { VERSAO, CALCULADORAS } from './versao.js';
 import * as Salvas from './simulacoes.js';
+import { compararRG, REGIMES_HOJE } from './comparativo.js';
 
 // ============================================================ estado
 const hoje = new Date().toISOString().slice(0, 10);
@@ -32,12 +33,15 @@ const itemVazio = () => ({
   aliqCbs: '', aliqIbsUf: '', aliqIbsMun: '',                // regular: alíquotas diferentes do padrão
   cAtivSN: '', pCBSSN: '', pIBSSN: '',                       // Simples: atividade/alíquotas diferentes do padrão
   origemBase: '',                                             // texto explicando a base (itens importados de XML)
+  // Impostos de hoje (R$), para o comparativo: vêm da nota importada ou são digitados. Vazios = estimar.
+  hojePIS: '', hojeCofins: '', hojeICMS: '', hojeISS: '', hojeIPI: '',
+  valorVenda: '',                                             // valor da venda na nota (sem ele, o valor do item)
 });
 
 const estadoInicial = () => ({
   modo: 'rg',
   cliente: { nome: '', cnpj: '', responsavel: '', obs: '' },
-  rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO }, itens: [itemVazio()] },
+  rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '', hojeISS: '' }, itens: [itemVazio()] },
   sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '' }, itens: [itemVazio()] },
 });
 
@@ -85,7 +89,8 @@ function salvar() {
 }
 
 // Resultado ao lado dos itens: se algo do cálculo mudar depois de calcular, avisa que o resultado é o anterior.
-const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens });
+const SO_COMPARATIVO = /^(hoje|valorVenda$)/;
+const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens }, (k, v) => (SO_COMPARATIVO.test(k) ? undefined : v));
 function avisoDesatualizado() {
   const el = document.getElementById('aviso-desatualizado');
   if (!el) return;
@@ -287,7 +292,7 @@ async function abrirArquivos(arquivos) {
 
 function baixarPlanilha() {
   if (!resultado || resultado.modo !== S.modo) return;
-  Salvas.baixar(`simulacao-${Salvas.slug(S.cliente.nome)}-${dataArquivo()}.csv`, Salvas.planilhaCSV(resultado, S.cliente), 'text/csv;charset=utf-8');
+  Salvas.baixar(`simulacao-${Salvas.slug(S.cliente.nome)}-${dataArquivo()}.csv`, Salvas.planilhaCSV(resultado, S.cliente, comparativoAtual()), 'text/csv;charset=utf-8');
 }
 
 let resultado = null;          // último cálculo
@@ -428,6 +433,14 @@ async function renderCabecalho() {
       campoCab('uf', 'Estado', sel('uf', c.uf, UFS.map((u) => [u, u]))),
       campoCab('municipio', 'Cidade da empresa', campoMun, 'col-span-2'),
       campoCab('tpDoc', 'Para quem a empresa vende?', sel('tpDoc', c.tpDoc, OPS_DESTINO), 'col-span-2'),
+      `<div class="col-span-2 rounded border border-slate-200 bg-slate-50 p-3 md:col-span-6">
+        <p class="rotulo">Impostos de hoje, para comparar com a reforma <span class="font-normal text-slate-500">(itens importados de nota já trazem os valores exatos)</span></p>
+        <div class="grid grid-cols-2 gap-3 md:grid-cols-6">
+          ${campoCab('hojeRegime', 'PIS e Cofins hoje', sel('hojeRegime', c.hojeRegime, [...Object.entries(REGIMES_HOJE).map(([k, r]) => [k, r.rotulo]), ['', 'Não comparar PIS/Cofins']]), 'col-span-2 md:col-span-4')}
+          ${campoCab('hojeICMS', 'ICMS hoje (%)', inp('hojeICMS', c.hojeICMS, 'inputmode="decimal" maxlength="6" placeholder="Ex.: 18"'))}
+          ${campoCab('hojeISS', 'ISS hoje (%)', inp('hojeISS', c.hojeISS, 'inputmode="decimal" maxlength="6" placeholder="Ex.: 5"'))}
+        </div>
+      </div>`,
       `<div class="col-span-2 md:col-span-6">${detalhes('op-mais', `Mais opções da operação ${comAliq ? `<span class="font-normal text-slate-500">· alíquotas: CBS ${aliqBR(c.aliqCbs)}%, IBS ${aliqBR(c.aliqIbsUf)}% + ${aliqBR(c.aliqIbsMun)}%</span>` : ''}`, `
         <div class="grid grid-cols-2 gap-3 rounded border border-slate-200 p-3 md:grid-cols-6">
           ${campoCab('data', 'Data exata da venda', inp('data', c.data, 'type="date"'))}
@@ -552,6 +565,14 @@ function blocoMaisOpcoes(i, it) {
         ${campoItem(i, 'aliqCbs', 'CBS deste item (%)', it.aliqCbs, `inputmode="decimal" placeholder="padrão ${aliqBR(c.aliqCbs)}"`)}
         ${campoItem(i, 'aliqIbsUf', 'IBS UF deste item (%)', it.aliqIbsUf, `inputmode="decimal" placeholder="padrão ${aliqBR(c.aliqIbsUf)}"`)}
         ${campoItem(i, 'aliqIbsMun', 'IBS mun. deste item (%)', it.aliqIbsMun, `inputmode="decimal" placeholder="padrão ${aliqBR(c.aliqIbsMun)}"`)}` : ''}
+      ${rg ? `
+        <p class="rotulo col-span-2 mt-1 md:col-span-6">Impostos de hoje deste item (R$), para o comparativo · em branco = estimar pelas alíquotas da operação</p>
+        ${campoItem(i, 'valorVenda', 'Valor da venda', it.valorVenda, 'inputmode="decimal" placeholder="= valor do item"')}
+        ${campoItem(i, 'hojePIS', 'PIS', it.hojePIS, 'inputmode="decimal"')}
+        ${campoItem(i, 'hojeCofins', 'Cofins', it.hojeCofins, 'inputmode="decimal"')}
+        ${campoItem(i, 'hojeICMS', 'ICMS', it.hojeICMS, 'inputmode="decimal"')}
+        ${campoItem(i, 'hojeISS', 'ISS', it.hojeISS, 'inputmode="decimal"')}
+        ${campoItem(i, 'hojeIPI', 'IPI', it.hojeIPI, 'inputmode="decimal"')}` : ''}
       ${!rg ? `
         ${campoItem(i, 'cAtivSN', 'Atividade deste item', it.cAtivSN, `maxlength="2" inputmode="numeric" placeholder="padrão ${esc(c.cAtivSN || '—')}"`)}
         ${campoItem(i, 'pCBSSN', 'CBS efetiva deste item (%)', it.pCBSSN, `inputmode="decimal" placeholder="padrão ${aliqBR(c.pCBSSN) || '—'}"`)}
@@ -750,7 +771,12 @@ async function importarXmlsAgora(arquivos) {
   msgImport(`Calculando a base de ${detalhesNotas.length} item(ns) pela calculadora oficial…`);
   const a = ano();
   const novos = await emLotes(detalhesNotas, 6, async ({ d }) => {
-    const it = { ...itemVazio(), descricao: resumir(d.xProd, 80), quantidade: d.qCom ? String(Number(d.qCom)) : '', unidade: (d.uCom || '').slice(0, 6) };
+    const it = {
+      ...itemVazio(), descricao: resumir(d.xProd, 80), quantidade: d.qCom ? String(Number(d.qCom)) : '', unidade: (d.uCom || '').slice(0, 6),
+      // impostos de hoje destacados na nota (para o comparativo)
+      hojePIS: valorTela(d.vPIS), hojeCofins: valorTela(d.vCOFINS), hojeICMS: valorTela(d.vICMS), hojeISS: valorTela(d.vISSQN || 0), hojeIPI: valorTela(d.vIPI),
+      valorVenda: valorTela(receitaSimples(d)),
+    };
     if (/^\d{8}$/.test(d.ncm)) await aplicarCodigo(it, 'produto', d.ncm);
     if (/^\d{6}$/.test(d.cClassTrib)) it.cClassTrib = d.cClassTrib; // tratamento que veio na própria nota
     if (S.modo === 'rg') {
@@ -1038,6 +1064,9 @@ function renderResultado() {
     previa = `<div class="relatorio rounded-md bg-white p-4 shadow-sm">${r.destaque}<div class="mt-4 overflow-x-auto">${r.tabela}</div>
       <div class="mt-3 flex justify-end"><button data-acao="planilha" class="btn-sec" title="Arquivo .csv que abre no Excel">Baixar planilha (Excel)</button></div></div>`;
   }
+  const blocoComparativo = !interp.validos ? ''
+    : rg ? '<div id="comparativo" class="relatorio rounded-md bg-white p-4 shadow-sm"></div>'
+      : '<p class="rounded-md bg-white/70 p-3 text-xs text-slate-500">O comparativo com os impostos de hoje ainda é só para Lucro Presumido e Lucro Real. No Simples, ele depende da partilha do DAS e vem numa próxima versão.</p>';
   const apresentar = interp.validos ? `
     <div class="flex flex-col gap-3 rounded-md bg-navy-800 p-4 text-white md:flex-row md:items-end">
       <div class="flex-1">
@@ -1049,17 +1078,28 @@ function renderResultado() {
   box.innerHTML = `
     <h2 class="px-1 font-semibold text-navy-800"><span class="passo">4</span> Resultado</h2>
     ${soValidos ? '<div class="rounded-md bg-slate-200 p-2 text-xs text-slate-700">Resultado só com os itens válidos.</div>' : ''}
-    ${banner}${previa}${apresentar}
+    ${banner}${previa}${blocoComparativo}${apresentar}
     ${detalhesTecnicos(interp, aviso, indices, rg)}`;
   box.classList.remove('hidden');
   btnValidos.classList.toggle('hidden', !(interp.parcial && interp.validos > 0) || soValidos);
+  renderComparativo();
+}
+
+/** Comparativo hoje × reforma do último cálculo (regime regular), com os impostos de hoje que estão na tela. */
+function comparativoAtual() {
+  if (!resultado || resultado.modo !== 'rg' || S.modo !== 'rg' || !resultado.interp.validos) return null;
+  return compararRG(resultado, cur().itens, cur().cab);
+}
+function renderComparativo() {
+  const el = document.getElementById('comparativo');
+  if (el) el.innerHTML = comparativoHTML(comparativoAtual()) || '<p class="text-sm text-slate-500">Sem valor de venda para comparar.</p>';
 }
 
 // ============================================================ apresentação ao cliente
 function abrirApresentacao() {
   if (!resultado || resultado.modo !== S.modo || !resultado.interp.validos) return;
   const box = $('#apresentacao');
-  box.innerHTML = htmlApresentacao(resultado, S.cliente, cache.csts[resultado.cab.data]);
+  box.innerHTML = htmlApresentacao(resultado, S.cliente, cache.csts[resultado.cab.data], comparativoAtual());
   box.classList.remove('hidden');
   document.body.classList.add('overflow-hidden');
   box.scrollTop = 0;
@@ -1111,7 +1151,11 @@ document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.id === 'busca-salvas') { renderSalvas(); return; }
   if (t.dataset.cli) { S.cliente[t.dataset.cli] = t.value; salvar(); return; }
-  if (t.dataset.cab) { cur().cab[t.dataset.cab] = t.value; delete errosLocais[`cab:${t.dataset.cab}`]; salvar(); return; }
+  if (t.dataset.cab) {
+    cur().cab[t.dataset.cab] = t.value; delete errosLocais[`cab:${t.dataset.cab}`]; salvar();
+    if (SO_COMPARATIVO.test(t.dataset.cab)) renderComparativo();
+    return;
+  }
   if (t.dataset.busca !== undefined) {
     const i = Number(t.dataset.busca);
     cur().itens[i].descricao = t.value;
@@ -1125,6 +1169,7 @@ document.addEventListener('input', (ev) => {
     delete errosLocais[`${t.dataset.i}:${t.dataset.k}`];
     t.classList.remove('campo-erro');
     salvar();
+    if (SO_COMPARATIVO.test(t.dataset.k)) renderComparativo();
   }
 });
 
@@ -1195,7 +1240,7 @@ document.addEventListener('click', (ev) => {
       if (!podeTrocar()) break;
       S.simId = ''; assinaturaSalva = null;
       const ex = EXEMPLOS[S.modo]();
-      S[S.modo] = { cab: ex.cab, itens: ex.itens };
+      S[S.modo] = { cab: { ...estadoInicial()[S.modo].cab, ...ex.cab }, itens: ex.itens.map((x) => ({ ...itemVazio(), ...x })) };
       S.cliente = { ...S.cliente, ...ex.cliente };
       resultado = null; errosLocais = {}; msgImport(''); salvar(); renderTudo();
       break;

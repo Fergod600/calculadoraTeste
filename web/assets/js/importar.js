@@ -65,6 +65,7 @@ export function lerNFe(texto) {
       vIPI: valorDoGrupo(imp, 'IPI', 'vIPI'),
       vPIS: valorDoGrupo(imp, 'PIS', 'vPIS'),
       vCOFINS: valorDoGrupo(imp, 'COFINS', 'vCOFINS'),
+      vISSQN: tag(imp, 'ISSQN') ? num(tag(imp, 'ISSQN'), 'vISSQN') : 0,
       // Notas emitidas já com o grupo da reforma trazem o tratamento informado pelo emitente.
       cClassTrib: ibscbs ? txt(ibscbs, 'cClassTrib') : '',
     };

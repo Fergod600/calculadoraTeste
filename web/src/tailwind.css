@@ -46,5 +46,9 @@
   #apresentacao .relatorio > header { padding-bottom: 10px; }
   #apresentacao .relatorio h1 { font-size: 22px; }
   #apresentacao .relatorio > footer { margin-top: 16px; padding-top: 10px; }
+  /* comparativo hoje × reforma: compacto no papel (as notas por linha ficam só na tela) */
+  #apresentacao .comparativo .nota-cmp { display: none !important; }
+  #apresentacao .comparativo table td, #apresentacao .comparativo table th { padding-top: 3px; padding-bottom: 3px; }
+  #apresentacao .comparativo p { margin-top: 2px; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

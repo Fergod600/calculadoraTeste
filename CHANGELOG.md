@@ -10,6 +10,25 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.3.0] - 2026-11-26
+
+### Adicionado
+- **Hoje × com a reforma** (Lucro Presumido e Lucro Real): o painel compara os impostos de hoje (PIS, Cofins,
+  IPI, ICMS, ISS) com os do ano simulado (CBS, IBS e Seletivo da calculadora oficial, mais o ICMS e o ISS que
+  continuam). Mostra a diferença em reais e a carga sobre a venda, e a regra da transição de 2026 a 2028.
+  O quadro também vai para o relatório do cliente e para a planilha.
+- "Impostos de hoje" na operação (regime de PIS/Cofins, ICMS % e ISS %) e em "Mais opções do item" (valores em R$
+  e valor da venda).
+- A importação de NF-e/NFC-e traz o PIS, a Cofins, o ICMS, o IPI e o ISS destacados e o valor da venda de cada
+  item. Assim o comparativo fica exato.
+- Grupo `comparativo` na bateria da interface (16 casos; 181 no total).
+
+### Alterado
+- O relatório do cliente pode ocupar 2 páginas quando traz o comparativo.
+
+### Corrigido
+- "Ver um exemplo pronto" mantém os campos do cabeçalho que o exemplo não define.
+
 ## [0.2.0] - 2026-11-26
 
 ### Adicionado
