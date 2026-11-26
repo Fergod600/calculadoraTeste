@@ -109,7 +109,12 @@ async function verificar() {
     const nova = ultima && comparar(ultima, atual[k]) > 0;
     if (nova) novas[k] = ultima;
     console.log(`  ${NOMES[k].padEnd(17)} em uso ${atual[k].padEnd(8)} última da Receita ${ultima}${nova ? '   ← VERSÃO NOVA' : '   ✓ em dia'}`);
-    if (nova) console.log(`    o que mudou: https://github.com/ReceitaFederal/${REPOS[k]}/compare/${atual[k]}...${ultima}`);
+    if (nova) {
+      console.log(`    o que mudou: https://github.com/ReceitaFederal/${REPOS[k]}/compare/${atual[k]}...${ultima}`);
+      const j = await javaDoPom(REPOS[k], ultima).catch(() => '?');
+      const ja = javaAtual()[k];
+      console.log(`    Java exigido: ${j}${j !== ja ? ` (hoje ${ja}; o --aplicar troca sozinho)` : ''}`);
+    }
   }
   const ex = emExecucao();
   titulo('Calculadoras em execução');
@@ -230,16 +235,40 @@ function difValores(antes, depois) {
 // ------------------------------------------------------------------ aplicar
 function git(lista) { return execFileSync('git', lista, { cwd: RAIZ, encoding: 'utf8' }).trim(); }
 
-function trocarVersoes(alvo) {
+/** Java exigido pela versão (a Receita já trocou o 21 pelo 25 entre a 1.6.1 e a 1.7.2). */
+async function javaDoPom(repo, ref) {
+  const r = await fetch(`https://raw.githubusercontent.com/ReceitaFederal/${repo}/${ref}/pom.xml`, { headers: { 'User-Agent': 'verificador-calculadora-rtc' } });
+  if (!r.ok) throw new Error(`não consegui ler o pom.xml de ${repo} ${ref} (HTTP ${r.status})`);
+  const v = (await r.text()).match(/<java\.version>\s*(\d+)\s*<\/java\.version>/)?.[1];
+  if (!v) throw new Error(`o pom.xml de ${repo} ${ref} não declara <java.version>`);
+  return v;
+}
+
+function javaAtual() {
+  const c = ler('docker-compose.yml');
+  const bloco = (s) => c.split(/\n(?=  [\w-]+:\n)/).find((b) => b.startsWith(`  ${s}:`)) || '';
+  return { rg: bloco('api-rg').match(/JAVA:\s*"(\d+)"/)?.[1], sn: bloco('api-sn').match(/JAVA:\s*"(\d+)"/)?.[1] };
+}
+
+async function trocarVersoes(alvo) {
+  const java = javaAtual();
+  for (const k of Object.keys(alvo)) java[k] = await javaDoPom(REPOS[k], alvo[k]);
+  const servico = (c, nome, fn) => c.split(/\n(?=  [\w-]+:\n)/).map((b) => (b.startsWith(`  ${nome}:`) ? fn(b) : b)).join('\n');
   let c = ler('docker-compose.yml');
-  for (const [k, servico] of [['rg', 'api-rg'], ['sn', 'api-sn']]) {
-    if (!alvo[k]) continue;
-    c = c.replace(new RegExp(`(  ${servico}:\\n[\\s\\S]*?REF: ")[^"]+(")`), `$1${alvo[k]}$2`);
-    c = c.replace(new RegExp(`(  ${servico}:\\n[\\s\\S]*?image: [^:\\n]+:)[\\w.-]+`), `$1${alvo[k]}`);
+  for (const [k, nome] of [['rg', 'api-rg'], ['sn', 'api-sn']]) {
+    c = servico(c, nome, (b) => {
+      if (alvo[k]) {
+        b = b.replace(/REF: "[^"]+"/, `REF: "${alvo[k]}"`).replace(/(image: [^:\n]+:)[\w.-]+/, `$1${alvo[k]}`);
+        b = b.replace(/JAVA: "\d+"/, `JAVA: "${java[k]}"`);
+      }
+      // O banco de regras das duas imagens vem das migrações do Regime Regular: usa o Java dele.
+      return b.replace(/JAVA_DB: "\d+"/, `JAVA_DB: "${java.rg}"`);
+    });
   }
   gravar('docker-compose.yml', c);
-  // O banco de regras das duas imagens vem das migrações do Regime Regular: acompanha a versão dele.
+  // ...e acompanha a versão dele.
   if (alvo.rg) gravar('docker/api.Dockerfile', ler('docker/api.Dockerfile').replace(/ARG DB_REF=[\w.-]+/, `ARG DB_REF=${alvo.rg}`));
+  return java;
 }
 
 async function esperarApis() {
@@ -278,8 +307,10 @@ async function aplicar(atual, novas) {
 
   const ramo = `atualiza/${Object.entries(alvo).map(([k, v]) => `${k}-${v}`).join('-')}`;
   titulo(`2/6 Branch ${ramo}: trocando versões no compose e no Dockerfile`);
+  const javaAntes = javaAtual();
   git(['switch', '-c', ramo]);
-  trocarVersoes(alvo);
+  const javaDepois = await trocarVersoes(alvo);
+  for (const k of ['rg', 'sn']) if (javaAntes[k] !== javaDepois[k]) console.log(`  ${NOMES[k]}: Java ${javaAntes[k]} → ${javaDepois[k]} (exigido pelo pom.xml da versão)`);
   execFileSync(process.execPath, [arq('tools/versao.mjs'), 'sincronizar'], { stdio: 'inherit' });
 
   titulo('3/6 Reconstruindo as calculadoras (pode levar vários minutos)');
@@ -321,8 +352,8 @@ Gerado por \`tools/verificar-atualizacoes.mjs\` em ${hoje}, na branch \`${ramo}\
 
 | | Antes | Depois |
 |---|---|---|
-| Regime Regular | ${v(antes.versoes, 'rg')} | ${v(depois.versoes, 'rg')} |
-| Simples Nacional | ${v(antes.versoes, 'sn')} | ${v(depois.versoes, 'sn')} |
+| Regime Regular | ${v(antes.versoes, 'rg')} · Java ${javaAntes.rg} | ${v(depois.versoes, 'rg')} · Java ${javaDepois.rg} |
+| Simples Nacional | ${v(antes.versoes, 'sn')} · Java ${javaAntes.sn} | ${v(depois.versoes, 'sn')} · Java ${javaDepois.sn} |
 
 Banco de regras agora: ${depois.versoes?.sn?.descricaoDb || '?'}
 

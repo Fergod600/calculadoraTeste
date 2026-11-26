@@ -261,7 +261,8 @@ O script recusa começar se houver mudanças não commitadas. Depois:
 
 1. **Antes:** registra o contrato da API (as rotas e os campos) e os valores dos cenários de referência
    (`tools/cenarios-referencia.mjs`: queijo de coalho, cerveja com Seletivo, contabilidade, Simples…).
-2. **Troca:** cria a branch `atualiza/rg-X.Y.Z` e troca a `REF` e a tag da imagem no compose. Quando é o
+2. **Troca:** cria a branch `atualiza/rg-X.Y.Z` e troca a `REF`, a tag da imagem e o `JAVA` no compose. O Java
+   vem do `pom.xml` da versão nova: a Receita trocou o Java 21 pelo 25 entre a 1.6.1 e a 1.7.2. Quando é o
    Regime Regular, troca também o `DB_REF` do Dockerfile (o banco das duas imagens vem dele). Por fim, sincroniza a versão.
 3. **Rebuild:** reconstrói as calculadoras e regera o índice de produtos.
 4. **Depois:** registra tudo de novo e compara com o "antes".

@@ -6,6 +6,9 @@ services:
       args:
         REPO: calculadora-rtc-regime-regular
         REF: "1.7.2"
+        # Java exigido pelo pom.xml da versão (tools/verificar-atualizacoes.mjs atualiza sozinho)
+        JAVA: "25"
+        JAVA_DB: "25"
     image: calculadora-teste/api-regime-regular:1.7.2
     environment:
       APP_CORS_ALLOWED_ORIGINS: http://localhost:8000
@@ -20,6 +23,9 @@ services:
       args:
         REPO: calculadora-rtc-simples-nacional
         REF: "1.0.2"
+        JAVA: "25"
+        # o banco vem do Regime Regular: Java do Regime Regular
+        JAVA_DB: "25"
     image: calculadora-teste/api-simples-nacional:1.0.2
     environment:
       APP_CORS_ALLOWED_ORIGINS: http://localhost:8000
