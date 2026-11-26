@@ -329,6 +329,7 @@ a cada atualização (e sempre que sair notícia sobre o tema), confira:
 | Alíquotas padrão da tela: CBS 8,8%, IBS estadual 0,05% e IBS municipal 0,05% | `ALIQ_PADRAO` em `web/assets/js/app.js` (e as mesmas em `tests/` e `tools/cenarios-referencia.mjs`) | A alíquota de referência da CBS é fixada pelo Senado. O IBS cresce na transição (2029 a 2032) e cada estado e município pode fixar a sua |
 | Alíquotas por item | "Mais opções" de cada item na tela | Regimes específicos e reduções |
 | Percentuais do Simples (pCBSSN/pIBSSN) | Digitados pelo contador na tela | Dependem do anexo, da faixa e da partilha do Simples |
+| PIS/Cofins de hoje do comparativo (Presumido 0,65% + 3%; Real 1,65% + 7,6%) e ICMS/ISS digitados | `REGIMES_HOJE` em `web/assets/js/comparativo.js`; ICMS e ISS em "Impostos de hoje" | Mudança de lei antes de 2027, ou alíquota de ICMS/ISS do estado e do município |
 | 2026 (fase de teste: CBS 0,9% e IBS 0,1%) | Definidos pela própria calculadora | Previstos na LC 214/2025 |
 
 Se trocar o padrão da tela, anote em **Não lançado** e lance uma versão. O relatório do cliente mostra as
