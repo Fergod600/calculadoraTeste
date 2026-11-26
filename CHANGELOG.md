@@ -10,6 +10,16 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.5.0] - 2026-11-26
+
+### Adicionado
+- **Projeção 2026 a 2033** (Lucro Presumido e Lucro Real): cada ano de 2027 a 2033 é calculado pela calculadora
+  oficial. O IBS cresce de 10% a 40% da alíquota de referência entre 2029 e 2032 e fica inteiro em 2033, enquanto
+  o ICMS e o ISS caem para 90% a 60% e acabam em 2033. O quadro tem barras por ano, a linha de "hoje" e uma
+  tabela com a diferença. Vai para o painel, o relatório do cliente e a planilha.
+- Campo "IBS de referência" no painel (estimativa, padrão 17,7%).
+- Grupo `projecao` na bateria da interface (13 casos; 199 no total).
+
 ## [0.4.0] - 2026-11-26
 
 ### Adicionado

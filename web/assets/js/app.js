@@ -12,6 +12,7 @@ import { valorBR, valorTela, resumir, texto } from './formato.js';
 import { VERSAO, CALCULADORAS } from './versao.js';
 import * as Salvas from './simulacoes.js';
 import { compararRG, compararSN, REGIMES_HOJE } from './comparativo.js';
+import { calcularProjecao, linhasProjecao, projecaoHTML, IBS_REFERENCIA_PADRAO, referenciaValida } from './projecao.js';
 
 // ============================================================ estado
 const hoje = new Date().toISOString().slice(0, 10);
@@ -41,7 +42,7 @@ const itemVazio = () => ({
 const estadoInicial = () => ({
   modo: 'rg',
   cliente: { nome: '', cnpj: '', responsavel: '', obs: '' },
-  rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '', hojeISS: '' }, itens: [itemVazio()] },
+  rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '', hojeISS: '', ibsReferencia: IBS_REFERENCIA_PADRAO }, itens: [itemVazio()] },
   sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '' }, itens: [itemVazio()] },
 });
 
@@ -89,7 +90,7 @@ function salvar() {
 }
 
 // Resultado ao lado dos itens: se algo do cálculo mudar depois de calcular, avisa que o resultado é o anterior.
-const SO_COMPARATIVO = /^(hoje|valorVenda$)/;
+const SO_COMPARATIVO = /^(hoje|valorVenda$|ibsReferencia$)/;
 const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens }, (k, v) => (SO_COMPARATIVO.test(k) ? undefined : v));
 function avisoDesatualizado() {
   const el = document.getElementById('aviso-desatualizado');
@@ -292,7 +293,7 @@ async function abrirArquivos(arquivos) {
 
 function baixarPlanilha() {
   if (!resultado || resultado.modo !== S.modo) return;
-  Salvas.baixar(`simulacao-${Salvas.slug(S.cliente.nome)}-${dataArquivo()}.csv`, Salvas.planilhaCSV(resultado, S.cliente, comparativoAtual()), 'text/csv;charset=utf-8');
+  Salvas.baixar(`simulacao-${Salvas.slug(S.cliente.nome)}-${dataArquivo()}.csv`, Salvas.planilhaCSV(resultado, S.cliente, comparativoAtual(), linhasDaProjecao()?.linhas || null), 'text/csv;charset=utf-8');
 }
 
 let resultado = null;          // último cálculo
@@ -1072,6 +1073,18 @@ function renderResultado() {
       <div class="mt-3 flex justify-end"><button data-acao="planilha" class="btn-sec" title="Arquivo .csv que abre no Excel">Baixar planilha (Excel)</button></div></div>`;
   }
   const blocoComparativo = interp.validos ? '<div id="comparativo" class="relatorio rounded-md bg-white p-4 shadow-sm"></div>' : '';
+  const blocoProjecao = !interp.validos ? ''
+    : rg ? `<div class="relatorio rounded-md bg-white p-4 shadow-sm">
+        <div class="flex flex-wrap items-end gap-2">
+          <div class="flex-1"><p class="text-sm font-bold uppercase tracking-wide text-navy-800">Projeção 2026 a 2033</p>
+            <p class="text-xs text-slate-500">Calcula cada ano da transição na calculadora oficial.</p></div>
+          <div class="w-40"><label class="rotulo" for="cab-ibsReferencia">IBS de referência (%)</label>
+            <input id="cab-ibsReferencia" data-cab="ibsReferencia" class="campo" inputmode="decimal" maxlength="7" value="${esc(cur().cab.ibsReferencia ?? IBS_REFERENCIA_PADRAO)}" title="Estimativa: IVA de referência de ~26,5% menos a CBS de 8,8%. A alíquota oficial ainda será fixada."></div>
+          <button data-acao="projecao" class="btn-pri">Calcular projeção</button>
+        </div>
+        <div id="projecao-corpo" class="mt-3"></div>
+      </div>`
+      : '<p class="rounded-md bg-white/70 p-3 text-xs text-slate-500">A projeção ano a ano ainda é só para Lucro Presumido e Lucro Real.</p>';
   const apresentar = interp.validos ? `
     <div class="flex flex-col gap-3 rounded-md bg-navy-800 p-4 text-white md:flex-row md:items-end">
       <div class="flex-1">
@@ -1083,7 +1096,7 @@ function renderResultado() {
   box.innerHTML = `
     <h2 class="px-1 font-semibold text-navy-800"><span class="passo">4</span> Resultado</h2>
     ${soValidos ? '<div class="rounded-md bg-slate-200 p-2 text-xs text-slate-700">Resultado só com os itens válidos.</div>' : ''}
-    ${banner}${previa}${blocoComparativo}${apresentar}
+    ${banner}${previa}${blocoComparativo}${blocoProjecao}${apresentar}
     ${detalhesTecnicos(interp, aviso, indices, rg)}`;
   box.classList.remove('hidden');
   btnValidos.classList.toggle('hidden', !(interp.parcial && interp.validos > 0) || soValidos);
@@ -1098,13 +1111,53 @@ function comparativoAtual() {
 function renderComparativo() {
   const el = document.getElementById('comparativo');
   if (el) el.innerHTML = comparativoHTML(comparativoAtual()) || '<p class="text-sm text-slate-500">Sem valor de venda para comparar.</p>';
+  renderProjecao();
+}
+
+// ============================================================ projeção ano a ano
+let projecao = null;      // { res, referencia, dados } da última projeção calculada
+let projetando = false;
+const projecaoValida = () => !!(projecao && projecao.res === resultado && referenciaValida(cur().cab.ibsReferencia) === projecao.referencia);
+function linhasDaProjecao() {
+  const cmp = comparativoAtual();
+  return projecaoValida() && cmp?.modo !== 'sn' && cmp?.venda > 0 ? { cmp, linhas: linhasProjecao(projecao.dados, cmp) } : null;
+}
+function renderProjecao() {
+  const el = document.getElementById('projecao-corpo');
+  if (!el || projetando) return;
+  const p = linhasDaProjecao();
+  if (p) { el.innerHTML = projecaoHTML(p.linhas, p.cmp, projecao.referencia); return; }
+  el.innerHTML = projecao && projecao.res === resultado
+    ? '<p class="text-sm text-amber-800">A referência do IBS mudou: clique em <b>Calcular projeção</b> para atualizar.</p>'
+    : '<p class="text-sm text-slate-500">Clique em <b>Calcular projeção</b> para ver quanto esta venda pagaria em cada ano até 2033.</p>';
+}
+async function rodarProjecao() {
+  if (projetando || !resultado || resultado.modo !== 'rg') return;
+  const el = document.getElementById('projecao-corpo');
+  const ref = referenciaValida(cur().cab.ibsReferencia);
+  if (!ref) { el.innerHTML = '<p class="text-sm text-red-700">Informe a alíquota de referência do IBS (entre 0 e 50%).</p>'; return; }
+  const res = resultado;
+  projetando = true;
+  el.innerHTML = '<p class="text-sm text-slate-600">Calculando 2027 a 2033 na calculadora oficial…</p>';
+  try {
+    const dados = await calcularProjecao(res, res.cab, ref, { chamar, payloadRG, interpretar, resumoItemRG, url: `${API.rg}/observabilidade/regime-geral` });
+    if (res === resultado) projecao = { res, referencia: ref, dados };
+  } catch (e) {
+    projetando = false;
+    el.innerHTML = `<p class="text-sm text-red-700">Não foi possível calcular a projeção (${esc(e.message)}).</p>`;
+    return;
+  }
+  projetando = false;
+  renderProjecao();
 }
 
 // ============================================================ apresentação ao cliente
 function abrirApresentacao() {
   if (!resultado || resultado.modo !== S.modo || !resultado.interp.validos) return;
   const box = $('#apresentacao');
-  box.innerHTML = htmlApresentacao(resultado, S.cliente, cache.csts[resultado.cab.data], comparativoAtual());
+  const p = linhasDaProjecao();
+  box.innerHTML = htmlApresentacao(resultado, S.cliente, cache.csts[resultado.cab.data], comparativoAtual(),
+    p ? projecaoHTML(p.linhas, p.cmp, projecao.referencia, { cliente: true }) : '');
   box.classList.remove('hidden');
   document.body.classList.add('overflow-hidden');
   box.scrollTop = 0;
@@ -1233,6 +1286,7 @@ document.addEventListener('click', (ev) => {
   if (t.dataset.explicar) { explicar(t.dataset.explicar, t.nextElementSibling); return; }
   if (t.dataset.acao === 'xml') { baixarXml(); return; }
   if (t.dataset.acao === 'planilha') { baixarPlanilha(); return; }
+  if (t.dataset.acao === 'projecao') { rodarProjecao(); return; }
   if (t.dataset.simAbrir) { abrirSalva(t.dataset.simAbrir); return; }
   if (t.dataset.simArquivo) { baixarSalva(t.dataset.simArquivo); return; }
   if (t.dataset.simExcluir) { excluirSalva(t.dataset.simExcluir); return; }

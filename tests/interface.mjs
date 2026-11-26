@@ -13,6 +13,7 @@
 //   http         cabeçalhos de segurança, rotas fechadas, métodos, limites do gateway, limite de pedidos
 //   layout       desktop: duas colunas, painel fixo, aviso de resultado desatualizado, aviso em tela estreita
 //   comparativo  hoje × reforma: contas (presumido, real, serviço, 2026, nota), painel, relatório, planilha, XML, Simples
+//   projecao     ano a ano 2026-2033: IBS por ano, ICMS/ISS caindo, pedidos à calculadora, quadro, relatório
 //   salvas       simulações salvas (salvar, status, lista, busca, abrir, excluir, arquivo), planilha CSV, dados corrompidos
 import puppeteer from 'puppeteer-core';
 import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -23,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
-const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo').split(',');
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo,projecao').split(',');
 const SEMENTE = Number(process.env.SEMENTE || 20261125);
 const NAVEGADOR = process.env.NAVEGADOR || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -798,9 +799,73 @@ async function grupoComparativo() {
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
+// ================================================================== 9. projeção ano a ano
+async function grupoProjecao() {
+  const G = 'projecao';
+  await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '1000' })]));
+  const u = await pagina.evaluate(async () => {
+    const m = await import('/assets/js/projecao.js');
+    const cab = { aliqIbsUf: '0.05', aliqIbsMun: '0.05' };
+    const cmp = { totalHoje: 20000, venda: 100000, hoje: { pis: 300, cofins: 1400, ipi: 0, icms: 18000, iss: 300 },
+      itens: [{ indice: 0, hoje: { icms: 18000, iss: 0 } }, { indice: 1, hoje: { icms: 0, iss: 300 } }] };
+    const anos = {};
+    for (const a of [2027, 2028, 2029, 2030, 2031, 2032, 2033]) {
+      anos[a] = { itens: [{ indice: 0, ok: true, cbs: 8800, ibs: a === 2033 ? 17700 : 100, is: 0 }, { indice: 1, ok: a !== 2030, cbs: 100, ibs: 0, is: 0 }] };
+    }
+    return {
+      ibs2027: m.ibsDoAno(2027, cab, 17.7), ibs2029: m.ibsDoAno(2029, cab, 17.7), ibs2033: m.ibsDoAno(2033, { aliqIbsUf: '0.08', aliqIbsMun: '0.02' }, 20),
+      linhas: m.linhasProjecao({ anos }, cmp),
+      ref: [m.referenciaValida('17,7'), m.referenciaValida('0'), m.referenciaValida('80'), m.referenciaValida('abc')],
+    };
+  });
+  registrar(G, 'IBS por ano: 2027-2028 o da operação; 2029 10% da referência; 2033 inteira, na proporção estado/município',
+    u.ibs2027.uf === '0.05' && u.ibs2029.uf === '0.885' && u.ibs2029.mun === '0.885' && u.ibs2033.uf === '16' && u.ibs2033.mun === '4', JSON.stringify([u.ibs2027, u.ibs2029, u.ibs2033]));
+  const l = Object.fromEntries(u.linhas.map((x) => [x.ano, x]));
+  registrar(G, '2026 igual a hoje; 2027 sem PIS/Cofins, com ICMS/ISS inteiros e CBS/IBS',
+    l[2026].total === 20000 && l[2026].dif === 0 && l[2027].pisCofinsIpi === 0 && l[2027].icmsIss === 18300 && l[2027].total === 18300 + 8900 + 100, JSON.stringify([l[2026], l[2027]]));
+  registrar(G, 'ICMS/ISS caem para 90% (2029) e somem em 2033', l[2029].icmsIss === 16200 + 270 && l[2033].icmsIss === 0 && l[2033].total === 8800 + 17700 + 100, JSON.stringify([l[2029].icmsIss, l[2033].total]));
+  registrar(G, 'item recusado num ano fica fora daquele ano', l[2030].foraDaConta === 1 && l[2030].icmsIss === 14400, JSON.stringify(l[2030]));
+  registrar(G, 'referência do IBS: aceita vírgula, recusa zero, acima de 50% e texto', u.ref[0] === 17.7 && u.ref.slice(1).every((x) => x === null), JSON.stringify(u.ref));
+
+  // ---- na tela
+  await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '1000' }), item({ ncm: '34011190', baseCalculo: '100', cClassTrib: '200035' })], { hojeRegime: 'presumido', hojeICMS: '18' }));
+  await calcularNaTela();
+  registrar(G, 'antes de pedir, o painel explica a projeção', /Clique em Calcular projeção/.test(await texto('#projecao-corpo')), '');
+  const antes = pedidos.length;
+  await pagina.click('[data-acao="projecao"]');
+  await pagina.waitForFunction(() => /ano a ano até 2033/i.test(document.querySelector('#projecao-corpo').innerText), { timeout: 60000 });
+  const reqs = obs(pedidos.slice(antes));
+  const anosPedidos = reqs.map((r) => r.corpo.dhFatoGerador.slice(0, 4)).sort();
+  const req2033 = reqs.find((r) => r.corpo.dhFatoGerador.startsWith('2033'));
+  const ibs2033 = req2033?.corpo.itens.map((x) => x.aliquotasNominais.ibsEstadual + x.aliquotasNominais.ibsMunicipal);
+  registrar(G, 'pede 2027 a 2033 à calculadora oficial, com o IBS de referência em 2033',
+    anosPedidos.join() === '2027,2028,2029,2030,2031,2032,2033' && ibs2033?.every((v) => Math.abs(v - 17.7) < 1e-9) && req2033.corpo.itens[0].aliquotasNominais.cbs === 8.8, JSON.stringify({ anosPedidos, ibs2033 }));
+  const proj = await texto('#projecao-corpo');
+  // 2033: notebook 1000 × (8,8% + 17,7%) = 265,00; sabonete 100 × 40% × 26,5% = 10,60 → 275,60
+  registrar(G, 'quadro com os 8 anos e o total de 2033 calculado pela calculadora', /2026 \(teste\)/.test(proj) && /R\$ 275,60/.test(proj), proj.slice(0, 260));
+  const svgs = await pagina.$$eval('#projecao-corpo svg', (s) => s.length);
+  registrar(G, 'barras em SVG (sem style inline, que a CSP bloquearia)', svgs === 8 && !(await pagina.$eval('#projecao-corpo', (e) => e.innerHTML.includes('style='))), String(svgs));
+  await pagina.click('#cab-ibsReferencia', { clickCount: 3 });
+  await pagina.type('#cab-ibsReferencia', '20');
+  await espera(200);
+  registrar(G, 'mudar a referência pede nova projeção, sem marcar o resultado como desatualizado',
+    /referência do IBS mudou/.test(await texto('#projecao-corpo')) && !(await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none')), '');
+  await pagina.click('#cab-ibsReferencia', { clickCount: 3 });
+  await pagina.type('#cab-ibsReferencia', '17.7');
+  await espera(200);
+  await pagina.click('#btn-apresentar');
+  await espera(300);
+  const ap = await texto('#apresentacao');
+  registrar(G, 'relatório do cliente traz a projeção, sem a nota interna', /ano a ano até 2033/i.test(ap) && !/Calcular projeção/.test(ap), '');
+  await pagina.click('#btn-fechar-apresentacao');
+  await calcularNaTela();
+  registrar(G, 'novo cálculo descarta a projeção anterior', /Clique em Calcular projeção/.test(await texto('#projecao-corpo')), '');
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
 // ------------------------------------------------------------------ execução
 const inicio = Date.now();
-const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo };
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao };
 for (const g of GRUPOS) {
   if (!mapa[g]) continue;
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }

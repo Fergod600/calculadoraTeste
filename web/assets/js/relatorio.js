@@ -261,7 +261,7 @@ export function comparativoHTML(cmp, { cliente = false } = {}) {
     </div>`;
 }
 
-export function htmlApresentacao(res, cliente, csts, cmp = null) {
+export function htmlApresentacao(res, cliente, csts, cmp = null, projecao = '') {
   const rg = res.modo === 'rg';
   const r = rg ? relatorioRG(res, csts) : relatorioSN(res);
   const cli = cliente;
@@ -301,6 +301,8 @@ export function htmlApresentacao(res, cliente, csts, cmp = null) {
       <section class="tabela-rolavel mt-6 quebra-evitar overflow-x-auto">${r.tabela}</section>
 
       ${cmp && cmp.venda > 0 && !cmp.incompleto && !cmp.porFora ? `<section class="mt-6 quebra-evitar">${comparativoHTML(cmp, { cliente: true })}</section>` : ''}
+
+      ${projecao ? `<section class="mt-6 quebra-evitar">${projecao}</section>` : ''}
 
       ${cli.obs ? `
       <section class="mt-6 quebra-evitar border-l-4 border-copper-500 bg-slate-50 p-4">

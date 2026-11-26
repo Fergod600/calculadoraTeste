@@ -139,7 +139,7 @@ const num = (c) => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2,
 const carga = (parte, todo) => (todo > 0 ? ((parte / todo) * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
 const dataBR = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
 
-export function planilhaCSV(res, cliente, cmp = null) {
+export function planilhaCSV(res, cliente, cmp = null, projecao = null) {
   const rg = res.modo === 'rg';
   const nomeItem = (it, i) => String(it?.descricao || '').trim() || `Item ${i + 1}`;
   const cab = [
@@ -214,6 +214,10 @@ export function planilhaCSV(res, cliente, cmp = null) {
       [`Carga sobre a venda de ${num(cmp.venda)} (%)`, carga(cmp.totalHoje, cmp.venda), carga(cmp.totalAno, cmp.venda)],
       [cmp.teste ? `Em ${a} a CBS e o IBS são de teste e compensados com PIS/Cofins.` : 'PIS/Cofins deixam de existir e o IPI é zerado em 2027 (exceto Zona Franca de Manaus); ICMS e ISS continuam até 2028.'],
       [`Impostos de hoje: ${cmp.exatos} item(ns) informado(s) e ${cmp.estimados} estimado(s). Sem créditos de compras nos dois lados.`]);
+    if (projecao?.length) {
+      linhas.push([], ['Projeção ano a ano (R$)'], ['Ano', 'PIS/Cofins/IPI', 'ICMS/ISS', 'CBS', 'IBS', 'Seletivo', 'Total', 'Diferença para hoje'],
+        ...projecao.map((l) => [String(l.ano), num(l.pisCofinsIpi), num(l.icmsIss), num(l.cbs), num(l.ibs), num(l.is), num(l.total), num(l.dif)]));
+    }
   }
   return `﻿${[...cab, ...linhas].map(linha).join('\r\n')}\r\n`;
 }
