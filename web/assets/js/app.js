@@ -11,7 +11,7 @@ import { lerNFe, baseOficial, receitaSimples, lerColagem, LIMITES } from './impo
 import { valorBR, valorTela, resumir, texto } from './formato.js';
 import { VERSAO, CALCULADORAS } from './versao.js';
 import * as Salvas from './simulacoes.js';
-import { compararRG, REGIMES_HOJE } from './comparativo.js';
+import { compararRG, compararSN, REGIMES_HOJE } from './comparativo.js';
 
 // ============================================================ estado
 const hoje = new Date().toISOString().slice(0, 10);
@@ -42,7 +42,7 @@ const estadoInicial = () => ({
   modo: 'rg',
   cliente: { nome: '', cnpj: '', responsavel: '', obs: '' },
   rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '', hojeISS: '' }, itens: [itemVazio()] },
-  sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '' }, itens: [itemVazio()] },
+  sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '' }, itens: [itemVazio()] },
 });
 
 /**
@@ -466,6 +466,13 @@ async function renderCabecalho() {
         `${inp('pCBSSN', c.pCBSSN, 'inputmode="decimal" placeholder="Ex.: 0,62"')}<span class="ajuda">Do extrato do PGDAS-D, conforme anexo e faixa.</span>`, 'col-span-2 md:col-span-3'),
       campoCab('pIBSSN', 'Alíquota efetiva do IBS no DAS (%)',
         `${inp('pIBSSN', c.pIBSSN, 'inputmode="decimal" placeholder="Ex.: 0"')}<span class="ajuda">Também do PGDAS-D. Pode ser 0.</span>`, 'col-span-2 md:col-span-3'),
+      `<div class="col-span-2 rounded border border-slate-200 bg-slate-50 p-3 md:col-span-6">
+        <p class="rotulo">DAS de hoje, para comparar com a reforma <span class="font-normal text-slate-500">(do extrato do PGDAS-D)</span></p>
+        <div class="grid grid-cols-2 gap-3 md:grid-cols-6">
+          ${campoCab('hojeDAS', 'Alíquota efetiva do DAS hoje (%)', `${inp('hojeDAS', c.hojeDAS, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 7,3"')}<span class="ajuda">Conforme anexo e faixa da empresa.</span>`, 'col-span-2 md:col-span-3')}
+          ${campoCab('hojePartilhaPC', 'PIS + Cofins: parte do DAS (%)', `${inp('hojePartilhaPC', c.hojePartilhaPC, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 15,5"')}<span class="ajuda">Soma da partilha de PIS e Cofins na faixa (Anexo I, faixa 1: 2,76 + 12,74).</span>`, 'col-span-2 md:col-span-3')}
+        </div>
+      </div>`,
       `<div class="col-span-2 md:col-span-6">${detalhes('op-mais', 'Mais opções da operação', `
         <div class="grid grid-cols-2 gap-3 rounded border border-slate-200 p-3 md:grid-cols-6">
           ${campoCab('data', 'Data exata da venda', inp('data', c.data, 'type="date"'))}
@@ -1064,9 +1071,7 @@ function renderResultado() {
     previa = `<div class="relatorio rounded-md bg-white p-4 shadow-sm">${r.destaque}<div class="mt-4 overflow-x-auto">${r.tabela}</div>
       <div class="mt-3 flex justify-end"><button data-acao="planilha" class="btn-sec" title="Arquivo .csv que abre no Excel">Baixar planilha (Excel)</button></div></div>`;
   }
-  const blocoComparativo = !interp.validos ? ''
-    : rg ? '<div id="comparativo" class="relatorio rounded-md bg-white p-4 shadow-sm"></div>'
-      : '<p class="rounded-md bg-white/70 p-3 text-xs text-slate-500">O comparativo com os impostos de hoje ainda é só para Lucro Presumido e Lucro Real. No Simples, ele depende da partilha do DAS e vem numa próxima versão.</p>';
+  const blocoComparativo = interp.validos ? '<div id="comparativo" class="relatorio rounded-md bg-white p-4 shadow-sm"></div>' : '';
   const apresentar = interp.validos ? `
     <div class="flex flex-col gap-3 rounded-md bg-navy-800 p-4 text-white md:flex-row md:items-end">
       <div class="flex-1">
@@ -1087,8 +1092,8 @@ function renderResultado() {
 
 /** Comparativo hoje × reforma do último cálculo (regime regular), com os impostos de hoje que estão na tela. */
 function comparativoAtual() {
-  if (!resultado || resultado.modo !== 'rg' || S.modo !== 'rg' || !resultado.interp.validos) return null;
-  return compararRG(resultado, cur().itens, cur().cab);
+  if (!resultado || resultado.modo !== S.modo || !resultado.interp.validos) return null;
+  return S.modo === 'rg' ? compararRG(resultado, cur().itens, cur().cab) : compararSN(resultado, cur().cab, totaisSN(resultado.interp.bruto));
 }
 function renderComparativo() {
   const el = document.getElementById('comparativo');

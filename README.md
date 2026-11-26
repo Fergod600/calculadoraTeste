@@ -59,7 +59,13 @@ O mesmo quadro vai para o relatório do cliente e para a planilha.
   monofásico, ST) só ficam certos com a nota ou digitados, e o painel avisa.
 - **Sem créditos:** nenhum dos dois lados desconta créditos de compras.
 - **Sem recalcular:** mudar os impostos de hoje atualiza o comparativo, porque eles não alteram o cálculo da Receita.
-- **Simples Nacional:** ainda não tem comparativo, porque depende da partilha do DAS.
+- **Simples Nacional:** compara o **DAS**. Em "DAS de hoje" ficam a alíquota efetiva e a parte de PIS + Cofins no DAS
+  (a soma da partilha da faixa), as duas do extrato do PGDAS-D.
+  - **Hoje:** o DAS é a receita × a alíquota efetiva, separado em PIS + Cofins e os demais tributos.
+  - **Em 2027 e 2028:** a parte de PIS + Cofins vira a CBS do DAS (`pCBSSN`), entra o IBS do DAS (`pIBSSN`), e os
+    demais tributos (IRPJ, CSLL, CPP, ICMS, ISS, IPI) não mudam.
+  - **2026:** não muda.
+  - **Ainda fora do comparativo:** quem recolhe CBS/IBS por fora do Simples. Sem os dois percentuais, o painel pede os dados.
 
 Com o comparativo, o relatório do cliente pode ocupar 2 páginas A4.
 
@@ -201,7 +207,7 @@ cd ..
 node tests/interface.mjs
 ```
 
-São 181 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
+São 186 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
 `NAVEGADOR=...`):
 
 | Grupo | O que confere |
@@ -212,7 +218,7 @@ São 181 casos que abrem a tela num navegador de verdade (Edge ou Chrome instala
 | `ataques` | XSS em todos os campos, no XML e no nome do arquivo; localStorage corrompido ou adulterado (9 variações); valores e alíquotas inválidos; XML malicioso; colagem de 1.500 linhas; Ctrl+Enter repetido; calculadora fora do ar, 502 em HTML, 429 e lista de produtos fora do ar |
 | `http` | cabeçalhos de segurança e de cache, rotas fechadas (Swagger, api-docs, actuator, traversal, arquivos ocultos), métodos recusados, amplificação, corpo de 8 MB, JSON aninhado, rajada de 700 cálculos (429) |
 | `layout` | desktop em 1280 e 1920 px: duas colunas sem rolagem lateral, painel fixo com Calcular e resultado, tabela cabendo no painel, aviso de resultado desatualizado (e o recado ao cliente sem disparar o aviso), aviso "use no computador" em 800 px |
-| `comparativo` | contas do hoje × reforma (Presumido, Real, serviço com ISS, 2026 sem mudança, item fora da conta, impostos da nota, valores inválidos), painel, atualização sem novo cálculo, relatório sem orientações internas, planilha, XML preenchendo os impostos, estado antigo e Simples |
+| `comparativo` | contas do hoje × reforma (Presumido, Real, serviço com ISS, 2026 sem mudança, item fora da conta, impostos da nota, valores inválidos), painel, atualização sem novo cálculo, relatório sem orientações internas, planilha, XML preenchendo os impostos, estado antigo; Simples: DAS de hoje × com CBS/IBS, 2026, dados faltando, por fora, relatório |
 | `salvas` | salvar (Ctrl+S) com o resumo do cálculo, status nova/salva/alterada, lista com busca por nome e CNPJ e nome com HTML escapado, começar do zero e reabrir sem a alteração não salva, planilha CSV (BOM, separadores, coluna do Seletivo, fórmula neutralizada), excluir, importar arquivo, arquivo inválido ou malicioso, lista corrompida no navegador, limite de 300 |
 
 Variáveis: `GRUPOS=ataques,http`, `SEMENTE=7`, `VERBOSO=1`, `N_RG=50 N_SN=30` (quantidade de cenários aleatórios).
@@ -328,7 +334,7 @@ a cada atualização (e sempre que sair notícia sobre o tema), confira:
 |---|---|---|
 | Alíquotas padrão da tela: CBS 8,8%, IBS estadual 0,05% e IBS municipal 0,05% | `ALIQ_PADRAO` em `web/assets/js/app.js` (e as mesmas em `tests/` e `tools/cenarios-referencia.mjs`) | A alíquota de referência da CBS é fixada pelo Senado. O IBS cresce na transição (2029 a 2032) e cada estado e município pode fixar a sua |
 | Alíquotas por item | "Mais opções" de cada item na tela | Regimes específicos e reduções |
-| Percentuais do Simples (pCBSSN/pIBSSN) | Digitados pelo contador na tela | Dependem do anexo, da faixa e da partilha do Simples |
+| Percentuais do Simples (pCBSSN/pIBSSN) e, no comparativo, a alíquota efetiva do DAS de hoje e a partilha de PIS + Cofins | Digitados pelo contador na tela | Dependem do anexo, da faixa e da partilha do Simples |
 | PIS/Cofins de hoje do comparativo (Presumido 0,65% + 3%; Real 1,65% + 7,6%) e ICMS/ISS digitados | `REGIMES_HOJE` em `web/assets/js/comparativo.js`; ICMS e ISS em "Impostos de hoje" | Mudança de lei antes de 2027, ou alíquota de ICMS/ISS do estado e do município |
 | 2026 (fase de teste: CBS 0,9% e IBS 0,1%) | Definidos pela própria calculadora | Previstos na LC 214/2025 |
 

@@ -188,7 +188,18 @@ export function planilhaCSV(res, cliente, cmp = null) {
     linhas.push(['Total', '', '', num(tb), num(tc), num(ti), carga(tc + ti, tb)]);
   }
   // Comparativo hoje × com a reforma (regime regular), quando houver
-  if (cmp && cmp.venda > 0) {
+  if (cmp?.modo === 'sn' && cmp.venda > 0 && !cmp.incompleto && !cmp.porFora) {
+    const n = cmp.noAno, h = cmp.hoje, a = cmp.ano;
+    linhas.push([], [`Hoje × com a reforma (${a}) · DAS`], ['No DAS', 'Hoje (R$)', `Em ${a} (R$)`],
+      ['PIS + Cofins', num(h.pc), num(n.pc)],
+      ['Demais tributos do DAS', num(h.demais), num(n.demais)],
+      ['CBS', '', num(n.cbs)],
+      ['IBS', '', num(n.ibs)],
+      ['Total do DAS', num(cmp.totalHoje), num(cmp.totalAno)],
+      ['Diferença', '', num(cmp.diferenca)],
+      [`Sobre a receita de ${num(cmp.venda)} (%)`, carga(cmp.totalHoje, cmp.venda), carga(cmp.totalAno, cmp.venda)],
+      [`DAS de hoje: alíquota efetiva ${String(cmp.efetiva).replace('.', ',')}%, com ${String(cmp.partilha).replace('.', ',')}% de PIS e Cofins.`]);
+  } else if (cmp && cmp.modo !== 'sn' && cmp.venda > 0) {
     const n = cmp.noAno, h = cmp.hoje, a = cmp.ano;
     linhas.push([], [`Hoje × com a reforma (${a})`], ['Tributo', 'Hoje (R$)', `Em ${a} (R$)`],
       ['PIS + Cofins', num(h.pis + h.cofins), num(n.pis + n.cofins)],

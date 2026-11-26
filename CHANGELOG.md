@@ -10,6 +10,15 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.4.0] - 2026-11-26
+
+### Adicionado
+- Comparativo hoje × com a reforma também no **Simples Nacional**: o DAS de hoje (alíquota efetiva e parte de PIS +
+  Cofins, do extrato do PGDAS-D) contra o DAS com CBS e IBS. A parte de PIS + Cofins vira CBS e os demais tributos
+  ficam iguais até 2028. O quadro vai para o painel, o relatório do cliente e a planilha. Para quem recolhe
+  CBS/IBS por fora do Simples, o painel avisa que o comparativo ainda não cobre esse caso.
+- Grupo `comparativo` com os casos do Simples (21 casos; 186 no total).
+
 ## [0.3.0] - 2026-11-26
 
 ### Adicionado

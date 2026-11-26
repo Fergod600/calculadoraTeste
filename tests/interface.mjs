@@ -764,9 +764,37 @@ async function grupoComparativo() {
   delete antigo.rg.cab.hojeRegime;
   await abrirCom(antigo);
   registrar(G, 'simulação salva antes do comparativo abre com Lucro Presumido como padrão', (await pagina.$eval('#cab-hojeRegime', (e) => e.value)) === 'presumido', '');
-  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100' }]));
+  // ---- Simples: DAS de hoje × DAS com CBS/IBS
+  const sn = await pagina.evaluate(async () => {
+    const { compararSN } = await import('/assets/js/comparativo.js');
+    const tot = { 'Receita bruta (vRBSNtot)': '1000.00', CBS: '6.20', IBS: '0.00' };
+    const res = (data, tpRegimeIBSCBS = '') => ({ cab: { data, tpRegimeIBSCBS } });
+    const cab = { hojeDAS: '7,3', hojePartilhaPC: '15,5' };
+    return {
+      a2027: compararSN(res('2027-03-10'), cab, tot),
+      a2026: compararSN(res('2026-12-10'), cab, tot),
+      incompleto: compararSN(res('2027-03-10'), { hojeDAS: '7,3', hojePartilhaPC: '' }, tot),
+      porFora: compararSN(res('2027-03-10', '2'), cab, tot),
+    };
+  });
+  const s27 = sn.a2027;
+  registrar(G, 'Simples 2027: a parte de PIS/Cofins do DAS vira CBS; o resto do DAS não muda',
+    s27.hoje.pc === 1132 && s27.hoje.demais === 6168 && s27.noAno.pc === 0 && s27.noAno.demais === 6168 && s27.noAno.cbs === 620 && s27.diferenca === 620 - 1132, JSON.stringify({ hoje: s27.hoje, noAno: s27.noAno }));
+  registrar(G, 'Simples 2026: o DAS não muda', sn.a2026.teste && sn.a2026.diferenca === 0, String(sn.a2026.diferenca));
+  registrar(G, 'Simples sem a alíquota do DAS ou sem a partilha: comparativo incompleto; por fora: fora do comparativo', sn.incompleto.incompleto && sn.porFora.porFora, '');
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100', descricao: 'Vestido' }]));
   await calcularNaTela();
-  registrar(G, 'no Simples, o painel avisa que o comparativo ainda é só do regime regular', /só para Lucro Presumido e Lucro Real/.test(await texto('#resultado')) && !(await pagina.$('#comparativo')), '');
+  registrar(G, 'Simples sem os dados do DAS: o painel pede a alíquota efetiva e a partilha', /informe na seção 2/.test(await texto('#comparativo')), await texto('#comparativo'));
+  await pagina.type('#cab-hojeDAS', '7,3');
+  await pagina.type('#cab-hojePartilhaPC', '15,5');
+  await espera(300);
+  const csn = await texto('#comparativo');
+  registrar(G, 'Simples com os dados do DAS: quadro do DAS de hoje × com a reforma', /Total do DAS/.test(csn) && /R\$ 7,30/.test(csn) && /R\$ 1,13/.test(csn), csn.slice(0, 240));
+  await pagina.click('#btn-apresentar');
+  await espera(300);
+  const apsn = await texto('#apresentacao');
+  registrar(G, 'Simples: o relatório do cliente traz o quadro do DAS, sem a dica para o contador', /Total do DAS/.test(apsn) && !/vale avaliar/.test(apsn), '');
+  await pagina.click('#btn-fechar-apresentacao');
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 

@@ -94,3 +94,37 @@ export function compararRG(res, itensTela, cab) {
     semICMSISS: estimados > 0 && !aliqICMS && !aliqISS,
   };
 }
+
+// ------------------------------------------------------------------ Simples Nacional
+// Hoje, PIS e Cofins estão dentro do DAS (uma parte da alíquota efetiva). A partir de 2027, essa parte vira
+// CBS dentro do DAS (pCBSSN, que a calculadora oficial aplica) e o IBS do DAS começa pequeno. ICMS, ISS e os
+// demais tributos do DAS (IRPJ, CSLL, CPP, IPI) ficam como estão até 2028. 2026 é teste: a conta não muda.
+// Quem recolhe CBS/IBS por fora do Simples (CRT 3, regime regular de IBS/CBS) ainda não entra no comparativo.
+
+/**
+ * @param res  resultado do cálculo do Simples
+ * @param cab  cabeçalho atual: hojeDAS (alíquota efetiva do DAS, %) e hojePartilhaPC (PIS + Cofins, % do DAS)
+ */
+export function compararSN(res, cab, totais) {
+  const ano = Number(String(res.cab?.data || '').slice(0, 4));
+  const porFora = res.cab?.tpRegimeIBSCBS === '2';
+  const centavos = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) : 0);
+  const receita = centavos(totais?.['Receita bruta (vRBSNtot)']);
+  const cbs = centavos(totais?.CBS);
+  const ibs = centavos(totais?.IBS);
+  const efetiva = pct(cab.hojeDAS);
+  const partilha = pct(cab.hojePartilhaPC);
+  const incompleto = !efetiva || !partilha;
+  const das = aplica(receita, efetiva);
+  const pc = Math.round((das * partilha) / 100);
+  const demais = das - pc;
+  const teste = ano <= 2026;
+  const hoje = { pc, demais };
+  const noAno = teste ? { pc, demais, cbs: 0, ibs: 0 } : { pc: 0, demais, cbs, ibs };
+  const totalHoje = pc + demais;
+  const totalAno = noAno.pc + noAno.demais + noAno.cbs + noAno.ibs;
+  return {
+    modo: 'sn', ano, teste, porFora, incompleto, efetiva, partilha,
+    venda: receita, hoje, noAno, totalHoje, totalAno, diferenca: totalAno - totalHoje,
+  };
+}
