@@ -44,7 +44,11 @@ function calculadoras() {
     if (img && img[1] !== m[1]) falhar(`docker-compose.yml: ${servico} tem REF ${m[1]} mas a imagem está marcada ${img[1]}; deixe as duas iguais`);
     return m[1];
   };
-  return { rg: ref('api-rg'), sn: ref('api-sn') };
+  const rg = ref('api-rg');
+  // O banco de regras das duas imagens vem das migrações do Regime Regular: precisa ser da mesma versão.
+  const db = ler('docker/api.Dockerfile').match(/ARG DB_REF=([\w.-]+)/)?.[1];
+  if (db !== rg) falhar(`docker/api.Dockerfile: DB_REF=${db} mas o Regime Regular está em ${rg}; deixe os dois iguais`);
+  return { rg, sn: ref('api-sn') };
 }
 
 const conteudoVersaoJs = (v, c) =>

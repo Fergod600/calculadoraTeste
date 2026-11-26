@@ -238,12 +238,63 @@ recebem os arquivos novos na próxima recarga, sem precisar limpar o cache.
 
 ## Atualizar as calculadoras
 
-1. Troque `REF` e a tag da `image` em `docker-compose.yml` para a nova versão dos repositórios. Troque também o
-   `DB_REF` do `docker/api.Dockerfile` se o banco mudar.
-2. Rode `node tools/versao.mjs sincronizar` para levar o número novo ao rodapé e ao relatório.
-3. Rode `docker compose up -d --build` e as duas baterias.
-4. Anote em **Não lançado** e lance uma versão **minor**, porque os valores podem mudar. O script já registra
-   no CHANGELOG as novas versões das calculadoras.
+A Receita lança versão nova mais ou menos todo mês. O script `tools/verificar-atualizacoes.mjs` acompanha isso:
+
+```powershell
+node tools/verificar-atualizacoes.mjs
+```
+
+Sem argumento, ele só **verifica**:
+- a última versão de cada calculadora no GitHub da Receita, com o link do que mudou;
+- a versão e o banco de regras que estão rodando no Docker, avisando se o banco da Receita já é mais novo;
+- e sempre mostra o lembrete das alíquotas.
+
+Para rodar toda semana sem lembrar, crie uma tarefa no Agendador de Tarefas do Windows com esse comando.
+
+Quando houver versão nova:
+
+```powershell
+node tools/verificar-atualizacoes.mjs --aplicar
+```
+
+O script recusa começar se houver mudanças não commitadas. Depois:
+
+1. **Antes:** registra o contrato da API (as rotas e os campos) e os valores dos cenários de referência
+   (`tools/cenarios-referencia.mjs`: queijo de coalho, cerveja com Seletivo, contabilidade, Simples…).
+2. **Troca:** cria a branch `atualiza/rg-X.Y.Z` e troca a `REF` e a tag da imagem no compose. Quando é o
+   Regime Regular, troca também o `DB_REF` do Dockerfile (o banco das duas imagens vem dele). Por fim, sincroniza a versão.
+3. **Rebuild:** reconstrói as calculadoras e regera o índice de produtos.
+4. **Depois:** registra tudo de novo e compara com o "antes".
+5. **Testes:** roda as duas baterias.
+6. **Relatório:** escreve `atualizacoes/AAAA-MM-DD-rg-X.Y.Z.md` com as versões, o link do que mudou, a tabela de valores
+   (⚠ nas linhas que mudaram), as diferenças de contrato, o resultado dos testes e o checklist. Também anota a troca
+   em **Não lançado** no CHANGELOG.
+
+Nada é commitado nem lançado sozinho. Revise o relatório, escreva no CHANGELOG o que muda para o contador e
+**confira as alíquotas**. Depois lance uma versão **minor**, porque os valores podem mudar.
+
+Outras opções:
+- `--rg=1.6.1` / `--sn=1.0.2` força uma versão, para testar ou voltar atrás;
+- `--sem-testes` serve só para ensaio.
+
+Para desistir de uma atualização: `git switch -f main`, `git branch -D atualiza/...` e
+`docker compose up -d --build api-rg api-sn`.
+
+## Atenção às alíquotas
+
+**Nenhum script detecta mudança de alíquota.** A calculadora da Receita aplica as alíquotas que recebe, e muitas
+delas dependem de lei, de resolução do Senado ou de cada estado e município, não do código da Receita. Por isso,
+a cada atualização (e sempre que sair notícia sobre o tema), confira:
+
+| O quê | Onde fica no simulador | Por que muda |
+|---|---|---|
+| Alíquotas padrão da tela: CBS 8,8%, IBS estadual 0,05% e IBS municipal 0,05% | `ALIQ_PADRAO` em `web/assets/js/app.js` (e as mesmas em `tests/` e `tools/cenarios-referencia.mjs`) | A alíquota de referência da CBS é fixada pelo Senado. O IBS cresce na transição (2029 a 2032) e cada estado e município pode fixar a sua |
+| Alíquotas por item | "Mais opções" de cada item na tela | Regimes específicos e reduções |
+| Percentuais do Simples (pCBSSN/pIBSSN) | Digitados pelo contador na tela | Dependem do anexo, da faixa e da partilha do Simples |
+| 2026 (fase de teste: CBS 0,9% e IBS 0,1%) | Definidos pela própria calculadora | Previstos na LC 214/2025 |
+
+Se trocar o padrão da tela, anote em **Não lançado** e lance uma versão. O relatório do cliente mostra as
+alíquotas usadas, então PDFs antigos continuam corretos para a data em que foram gerados.
 
 ## Editar o front
 
