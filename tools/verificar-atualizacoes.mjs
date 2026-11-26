@@ -18,6 +18,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+// Os módulos do front (web/assets/js) são ES modules sem "type" no package.json (o Tailwind usa CommonJS):
+// o Node avisa a cada import. O aviso não muda nada, então fica de fora da saída.
+process.removeAllListeners('warning');
+process.on('warning', (w) => { if (w.code !== 'MODULE_TYPELESS_PACKAGE_JSON') console.warn(w); });
+
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..');
 const arq = (p) => join(RAIZ, p);
 const ler = (p) => readFileSync(arq(p), 'utf8').replace(/\r\n/g, '\n');
