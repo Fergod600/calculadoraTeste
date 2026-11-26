@@ -12,14 +12,17 @@
 //                cliques repetidos, calculadora fora do ar, limite de pedidos
 //   http         cabeçalhos de segurança, rotas fechadas, métodos, limites do gateway, limite de pedidos
 //   layout       desktop: duas colunas, painel fixo, aviso de resultado desatualizado, aviso em tela estreita
+//   salvas       simulações salvas (salvar, status, lista, busca, abrir, excluir, arquivo), planilha CSV, dados corrompidos
 import puppeteer from 'puppeteer-core';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
-const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout').split(',');
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas').split(',');
 const SEMENTE = Number(process.env.SEMENTE || 20261125);
 const NAVEGADOR = process.env.NAVEGADOR || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -47,6 +50,7 @@ let errosJs = [];
 let pedidos = [];   // POSTs para as calculadoras: { url, corpo }
 let respostas = {}; // url → corpo JSON da última resposta de observabilidade
 let interceptar = null; // (req) => 'abortar' | {status, body} | undefined
+let dialogos = [];  // mensagens de confirm()/alert() que a tela abriu
 
 async function novaPagina() {
   if (pagina) await pagina.close();
@@ -54,6 +58,8 @@ async function novaPagina() {
   await pagina.setViewport({ width: 1200, height: 900 });
   errosJs = []; pedidos = []; respostas = {};
   pagina.on('pageerror', (e) => errosJs.push(e.message));
+  // confirm() de "perder alterações não salvas": a bateria sempre aceita (senão o clique trava)
+  pagina.on('dialog', (d) => { dialogos.push(d.message()); d.accept().catch(() => {}); });
   pagina.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|status of 4\d\d|status of 5\d\d/.test(m.text())) errosJs.push(m.text()); });
   await pagina.setRequestInterception(true);
   pagina.on('request', (req) => {
@@ -551,9 +557,130 @@ async function grupoLayout() {
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
+// ================================================================== 7. simulações salvas e planilha
+async function grupoSalvas() {
+  const G = 'salvas';
+  const CHAVE_SALVAS = 'conser-simulador-rtc-salvas';
+  await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '1000', descricao: 'Notebook' }), item({ ncm: '22030000', baseCalculo: '90', temIS: true, aliqIS: '10', descricao: '=HIPERLINK("x")' })], {}, { nome: 'Padaria <b>Pão</b>', cnpj: '12.345.678/0001-90' }));
+  const status = () => texto('#sim-atual');
+
+  // ---- funções puras do módulo
+  const u = await pagina.evaluate(async () => {
+    const m = await import('/assets/js/simulacoes.js');
+    const norm = (e) => (e && typeof e === 'object' && !Array.isArray(e) ? { modo: e.modo === 'sn' ? 'sn' : 'rg', cliente: { nome: String(e.cliente?.nome ?? '').slice(0, 120) }, rg: { cab: {}, itens: [] }, sn: { cab: {}, itens: [] } } : null);
+    const tenta = (t) => { try { return { ok: true, v: m.lerArquivo(t, norm) }; } catch (e) { return { ok: false, erro: e.message }; } };
+    const bom = JSON.stringify({ formato: m.FORMATO, simulacoes: [{ id: 'x-<script>', salvoEm: 'lixo', estado: { cliente: { nome: 'A' }, extra: 1 }, campoEstranho: 'y' }, 'lixo', null] });
+    const guardaDemais = (() => { try { m.gravarLista(Array(m.LIMITES_SALVAS.simulacoes + 1).fill({})); return 'gravou'; } catch (e) { return e.message; } })();
+    return {
+      vazio: tenta(''), lixo: tenta('não é json'), outroFormato: tenta('{"formato":"outro","simulacoes":[]}'),
+      grande: tenta('x'.repeat(m.LIMITES_SALVAS.bytesArquivo + 1)),
+      bom: tenta(bom), guardaDemais, slug: m.slug('Padaria São José & Cia <b>'),
+    };
+  });
+  registrar(G, 'arquivo: vazio, lixo, outro formato e grande demais são recusados com mensagem',
+    !u.vazio.ok && !u.lixo.ok && !u.outroFormato.ok && !u.grande.ok && /não é uma simulação/.test(u.lixo.erro), JSON.stringify([u.vazio, u.lixo, u.outroFormato, u.grande].map((x) => x.erro)));
+  const r0 = u.bom.v?.registros?.[0];
+  registrar(G, 'arquivo: só campos conhecidos passam; id e data inválidos são refeitos; itens com defeito ignorados',
+    u.bom.ok && u.bom.v.registros.length === 1 && u.bom.v.ignorados === 2 && /^s-/.test(r0.id) && !('campoEstranho' in r0) && !Number.isNaN(Date.parse(r0.salvoEm)), JSON.stringify(u.bom));
+  registrar(G, 'limite de simulações salvas com mensagem clara', /limite é de 300/.test(u.guardaDemais), u.guardaDemais);
+  registrar(G, 'nome de arquivo sem acento nem símbolo', u.slug === 'padaria-sao-jose-cia-b', u.slug);
+
+  // ---- salvar, alterar, listar
+  registrar(G, 'simulação nova aparece como "ainda não salva"', /ainda não salva/.test(await status()), await status());
+  await calcularNaTela();
+  await pagina.keyboard.down('Control'); await pagina.keyboard.press('s'); await pagina.keyboard.up('Control');
+  await espera(300);
+  const salvasLS = await pagina.evaluate((k) => JSON.parse(localStorage.getItem(k) || '[]'), CHAVE_SALVAS);
+  registrar(G, 'Ctrl+S salva neste navegador, com o resumo do cálculo',
+    salvasLS.length === 1 && salvasLS[0].estado.cliente.nome === 'Padaria <b>Pão</b>' && salvasLS[0].resumo?.calculados === 2 && salvasLS[0].resumo.cbs > 0, JSON.stringify(salvasLS[0]?.resumo));
+  await espera(2700);
+  registrar(G, 'status mostra quando foi salva', /Salva em/.test(await status()), await status());
+  const v = await pagina.$('[data-valor]');
+  await v.click({ clickCount: 3 });
+  await v.type('1500');
+  await espera(200);
+  registrar(G, 'mudança depois de salvar: "alterações não salvas"', /Alterações não salvas/.test(await status()), await status());
+  await pagina.click('#btn-salvas');
+  await espera(300);
+  const lista = await pagina.$eval('#lista-salvas', (e) => ({ html: e.innerHTML, txt: e.innerText }));
+  registrar(G, 'lista mostra cliente, regime e último cálculo; nome com HTML é escapado',
+    /Padaria <b>Pão<\/b>/.test(lista.txt) && !/<b>Pão<\/b>/.test(lista.html) && /Regular/.test(lista.txt) && /CBS\+IBS sobre/.test(lista.txt), lista.txt.slice(0, 200));
+  await pagina.type('#busca-salvas', 'zzz');
+  registrar(G, 'busca sem resultado avisa', /Nenhuma simulação encontrada/.test(await texto('#lista-salvas')), '');
+  await pagina.click('#busca-salvas', { clickCount: 3 });
+  await pagina.type('#busca-salvas', '12345678');
+  registrar(G, 'busca pelo CNPJ (só números) encontra', /Padaria/.test(await texto('#lista-salvas')), '');
+  await pagina.keyboard.press('Escape');
+  registrar(G, 'Esc fecha a lista', await pagina.$eval('#painel-salvas', (e) => e.classList.contains('hidden')), '');
+
+  // ---- começar do zero e reabrir (com confirmação de perda)
+  await pagina.click('#btn-limpar');
+  await espera(400);
+  registrar(G, 'começar do zero vira simulação nova', /ainda não salva/.test(await status()) && (await pagina.$$('#itens article')).length === 1, await status());
+  await pagina.click('#btn-salvas');
+  await espera(200);
+  await pagina.click('[data-sim-abrir]');
+  await espera(800);
+  const reaberta = await pagina.evaluate(() => ({ itens: document.querySelectorAll('#itens article').length, nome: document.querySelector('#cli-nome').value, valor: document.querySelector('[data-valor]').value }));
+  registrar(G, 'abrir traz a simulação como foi salva (sem a alteração não salva)', reaberta.itens === 2 && reaberta.nome === 'Padaria <b>Pão</b>' && /1\.?000/.test(reaberta.valor) && /Salva em/.test(await status()), JSON.stringify(reaberta));
+  registrar(G, 'ao abrir, o resultado antigo não aparece (precisa calcular)', !(await pagina.$eval('#resultado', (e) => getComputedStyle(e).display !== 'none')), '');
+
+  // ---- planilha (CSV)
+  await calcularNaTela();
+  const csv = await pagina.evaluate(async () => {
+    const m = await import('/assets/js/simulacoes.js');
+    // usa o mesmo resultado da tela: chama a função pelo botão e captura o Blob
+    let conteudo = '';
+    let bom = false;
+    const original = URL.createObjectURL;
+    URL.createObjectURL = (b) => { b.arrayBuffer().then((buf) => { const u8 = new Uint8Array(buf); bom = u8[0] === 0xef && u8[1] === 0xbb && u8[2] === 0xbf; conteudo = new TextDecoder().decode(buf); }); return 'blob:teste'; };
+    document.querySelector('[data-acao="planilha"]').click();
+    await new Promise((r) => setTimeout(r, 300));
+    URL.createObjectURL = original;
+    return { conteudo, bom, formato: m.FORMATO };
+  });
+  const linhasCsv = csv.conteudo.split('\r\n');
+  registrar(G, 'planilha: BOM, ponto e vírgula, vírgula decimal, coluna do Seletivo e total',
+    csv.bom && linhasCsv.some((l) => l.startsWith('Notebook;84713012;000001;')) && /Seletivo \(R\$\)/.test(csv.conteudo) && linhasCsv.some((l) => /^Total;/.test(l)) && /;\d+,\d{2};/.test(csv.conteudo), linhasCsv.slice(9, 14).join(' | '));
+  registrar(G, 'planilha: descrição que parece fórmula vira texto (não executa no Excel)', linhasCsv.some((l) => l.startsWith('"\'=HIPERLINK(""x"")";')), linhasCsv.find((l) => /HIPERLINK/.test(l)));
+
+  // ---- excluir e importar o arquivo de volta
+  const arquivo = await pagina.evaluate((k) => {
+    const lista = JSON.parse(localStorage.getItem(k));
+    return JSON.stringify({ formato: 'conser-simulador-rtc', versaoFormato: 1, simulacoes: lista });
+  }, CHAVE_SALVAS);
+  await pagina.click('#btn-salvas');
+  await espera(200);
+  await pagina.click('[data-sim-excluir]');
+  await espera(300);
+  registrar(G, 'excluir remove da lista e a tela vira simulação nova', /Nenhuma simulação salva/.test(await texto('#lista-salvas')) && /ainda não salva/.test(await status()), await status());
+  const caminho = join(tmpdir(), `simulacao-teste-${Date.now()}.json`);
+  writeFileSync(caminho, arquivo);
+  await (await pagina.$('#arq-simulacao')).uploadFile(caminho);
+  await espera(1000);
+  rmSync(caminho, { force: true });
+  registrar(G, 'abrir arquivo com uma simulação: importa e abre na tela', /Salva em/.test(await status()) && (await pagina.$$('#itens article')).length === 2, await status());
+  const lixo = join(tmpdir(), `lixo-${Date.now()}.json`);
+  writeFileSync(lixo, '{"formato":"conser-simulador-rtc","simulacoes":[{"estado":"<img src=x onerror=window.__xss=1>"}]}');
+  await pagina.click('#btn-salvas');
+  await (await pagina.$('#arq-simulacao')).uploadFile(lixo);
+  await espera(800);
+  rmSync(lixo, { force: true });
+  registrar(G, 'arquivo sem simulação válida: mensagem e nada muda', /nenhuma simulação válida/.test(await texto('#msg-salvas')) && !(await pagina.evaluate(() => window.__xss)), await texto('#msg-salvas'));
+
+  // ---- armazenamento corrompido
+  await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '10' })]));
+  await pagina.evaluate((k) => localStorage.setItem(k, '{"não é lista"'), CHAVE_SALVAS);
+  await pagina.reload({ waitUntil: 'load' });
+  await esperarTela();
+  await pagina.click('#btn-salvas');
+  registrar(G, 'lista corrompida no navegador: a tela abre e a lista fica vazia', /Nenhuma simulação salva/.test(await texto('#lista-salvas')), '');
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
 // ------------------------------------------------------------------ execução
 const inicio = Date.now();
-const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout };
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas };
 for (const g of GRUPOS) {
   if (!mapa[g]) continue;
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }

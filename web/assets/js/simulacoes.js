@@ -1,0 +1,191 @@
+// Simulações salvas e planilha do resultado. Tudo fica no navegador do contador (localStorage) ou em
+// arquivos que ele mesmo baixa: nenhum dado de cliente vai para servidor.
+import { infoEstado, resumoItemRG, resumoItemSN, totaisRG, totaisSN } from './mapeamento.js';
+import { centavos } from './relatorio.js';
+import { texto } from './formato.js';
+import { VERSAO, CALCULADORAS } from './versao.js';
+
+export const CHAVE_SALVAS = 'conser-simulador-rtc-salvas';
+export const FORMATO = 'conser-simulador-rtc';
+export const LIMITES_SALVAS = { simulacoes: 300, bytesArquivo: 10 * 1024 * 1024 };
+
+const RE_ID = /^[a-z0-9-]{4,40}$/;
+export const novoId = () => `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const dataValida = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+const inteiro = (v) => (Number.isSafeInteger(v) ? v : Number.isFinite(Number(v)) ? Math.round(Number(v)) : 0);
+
+/**
+ * Confere um registro vindo do localStorage ou de um arquivo (nada disso é confiável):
+ * só campos conhecidos, texto com tamanho máximo e o estado passado pelo normalizar da tela.
+ */
+export function validarRegistro(r, normalizar) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const estado = normalizar(r.estado);
+  if (!estado) return null;
+  const res = r.resumo && typeof r.resumo === 'object' && !Array.isArray(r.resumo) ? r.resumo : null;
+  return {
+    id: RE_ID.test(String(r.id)) ? String(r.id) : novoId(),
+    salvoEm: dataValida(r.salvoEm) || new Date().toISOString(),
+    versao: texto(r.versao, 20),
+    resumo: res ? {
+      base: inteiro(res.base), cbs: inteiro(res.cbs), ibs: inteiro(res.ibs), is: inteiro(res.is),
+      itens: inteiro(res.itens), calculados: inteiro(res.calculados), calculadoEm: dataValida(res.calculadoEm),
+    } : null,
+    estado,
+  };
+}
+
+export function listar(normalizar) {
+  let bruto;
+  try { bruto = JSON.parse(localStorage.getItem(CHAVE_SALVAS)); } catch { return []; }
+  if (!Array.isArray(bruto)) return [];
+  const vistos = new Set();
+  const lista = [];
+  for (const r of bruto.slice(0, LIMITES_SALVAS.simulacoes)) {
+    const v = validarRegistro(r, normalizar);
+    if (!v || vistos.has(v.id)) continue;
+    vistos.add(v.id);
+    lista.push(v);
+  }
+  return lista.sort((a, b) => b.salvoEm.localeCompare(a.salvoEm));
+}
+
+/** Grava a lista inteira. Lança Error com mensagem amigável se o navegador não tiver espaço. */
+export function gravarLista(lista) {
+  if (lista.length > LIMITES_SALVAS.simulacoes) {
+    throw new Error(`o limite é de ${LIMITES_SALVAS.simulacoes} simulações salvas neste navegador. Baixe um backup e exclua as antigas`);
+  }
+  try {
+    localStorage.setItem(CHAVE_SALVAS, JSON.stringify(lista));
+  } catch {
+    throw new Error('o navegador não tem mais espaço para simulações. Baixe um backup em arquivo e exclua as antigas');
+  }
+}
+
+/** Insere ou atualiza (pelo id) e devolve a lista nova. */
+export function guardar(lista, registro) {
+  const outras = lista.filter((r) => r.id !== registro.id);
+  const nova = [registro, ...outras];
+  gravarLista(nova);
+  return nova;
+}
+
+export function excluir(lista, id) {
+  const nova = lista.filter((r) => r.id !== id);
+  gravarLista(nova);
+  return nova;
+}
+
+/** Resumo do último cálculo, em centavos, para mostrar na lista sem recalcular. */
+export function resumoDoResultado(res) {
+  if (!res?.interp?.bruto) return null;
+  const rg = res.modo === 'rg';
+  const t = (rg ? totaisRG(res.interp.bruto) : totaisSN(res.interp.bruto)) || {};
+  return {
+    base: centavos(rg ? t['Base CBS/IBS'] : t['Receita bruta (vRBSNtot)']),
+    cbs: centavos(t.CBS),
+    ibs: centavos(t.IBS),
+    is: centavos(t['Imposto Seletivo']),
+    itens: res.interp.total,
+    calculados: res.interp.validos,
+    calculadoEm: res.emitidoEm instanceof Date ? res.emitidoEm.toISOString() : new Date().toISOString(),
+  };
+}
+
+// ------------------------------------------------------------------ arquivos
+export function paraArquivo(registros) {
+  return JSON.stringify({
+    formato: FORMATO,
+    versaoFormato: 1,
+    simulador: VERSAO,
+    exportadoEm: new Date().toISOString(),
+    simulacoes: registros,
+  }, null, 1);
+}
+
+/** Lê um arquivo .json de simulações (uma ou várias). Devolve os registros válidos ou lança Error amigável. */
+export function lerArquivo(conteudo, normalizar) {
+  if (typeof conteudo !== 'string' || !conteudo.trim()) throw new Error('o arquivo está vazio');
+  if (conteudo.length > LIMITES_SALVAS.bytesArquivo) throw new Error('arquivo grande demais');
+  let j;
+  try { j = JSON.parse(conteudo); } catch { throw new Error('o arquivo não é uma simulação salva por este simulador'); }
+  if (!j || j.formato !== FORMATO || !Array.isArray(j.simulacoes)) throw new Error('o arquivo não é uma simulação salva por este simulador');
+  const validos = j.simulacoes.slice(0, LIMITES_SALVAS.simulacoes).map((r) => validarRegistro(r, normalizar)).filter(Boolean);
+  if (!validos.length) throw new Error('o arquivo não tem nenhuma simulação válida');
+  return { registros: validos, ignorados: Math.min(j.simulacoes.length, LIMITES_SALVAS.simulacoes) - validos.length };
+}
+
+export function baixar(nome, conteudo, tipo) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([conteudo], { type: tipo })), download: nome });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+export const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'sem-nome';
+
+// ------------------------------------------------------------------ planilha (CSV para o Excel)
+// Ponto e vírgula e vírgula decimal (Excel em português) e BOM para os acentos. Células que
+// começam com = + - @ recebem um apóstrofo: impede que uma descrição vinda de XML vire fórmula.
+const celula = (v) => {
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const linha = (cols) => cols.map(celula).join(';');
+const num = (c) => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
+const carga = (parte, todo) => (todo > 0 ? ((parte / todo) * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
+const dataBR = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
+
+export function planilhaCSV(res, cliente) {
+  const rg = res.modo === 'rg';
+  const nomeItem = (it, i) => String(it?.descricao || '').trim() || `Item ${i + 1}`;
+  const cab = [
+    ['Simulação da Reforma Tributária (CBS/IBS) · Conser Contabilidade'],
+    ['Cliente', cliente?.nome || ''],
+    ['CNPJ', cliente?.cnpj || ''],
+    ['Regime', rg ? 'Lucro Presumido ou Lucro Real (regime regular)' : 'Simples Nacional'],
+    ['Data da venda', dataBR(res.cab?.data)],
+    ['Calculado em', (res.emitidoEm instanceof Date ? res.emitidoEm : new Date()).toLocaleString('pt-BR')],
+    ['Calculadora oficial', rg ? `Regime Regular ${CALCULADORAS.rg}` : `Simples Nacional ${CALCULADORAS.sn}`],
+    ['Simulador', `v${VERSAO}`],
+    [],
+  ];
+  const linhas = [];
+  let tb = 0, tc = 0, ti = 0, ts = 0;
+  if (rg) {
+    // A coluna do Seletivo só aparece quando algum item tem Imposto Seletivo.
+    const temIS = res.interp.itens.some((r) => r.tribCalc && resumoItemRG(r.tribCalc).vIS !== undefined);
+    const sel = (v) => (temIS ? [v] : []);
+    linhas.push(['Item', 'Código', 'Tratamento (cClassTrib)', 'Situação', 'Base (R$)', 'CBS (R$)', 'IBS (R$)', ...sel('Seletivo (R$)'), 'Carga CBS+IBS (%)']);
+    for (const r of res.interp.itens) {
+      const it = res.itensEnviados[r.indice];
+      const nome = nomeItem(it, res.indices[r.indice]);
+      const cod = it?.ncm || it?.nbs || '';
+      const situacao = infoEstado(r.estado).rotulo || r.estado;
+      if (!r.tribCalc) { linhas.push([nome, cod, it?.cClassTrib, `${situacao} (fora da conta)`, '', '', '', ...sel(''), '']); continue; }
+      const s = resumoItemRG(r.tribCalc);
+      const b = centavos(s.vBC), c = centavos(s.vCBS), i = centavos(s.vIBS), v = centavos(s.vIS);
+      tb += b; tc += c; ti += i; ts += v;
+      linhas.push([nome, cod, it?.cClassTrib, situacao, num(b), num(c), num(i), ...sel(s.vIS !== undefined ? num(v) : ''), carga(c + i, b)]);
+    }
+    linhas.push(['Total', '', '', '', num(tb), num(tc), num(ti), ...sel(num(ts)), carga(tc + ti, tb)]);
+  } else {
+    linhas.push(['Item', 'Código', 'Situação', 'Receita (R$)', 'CBS (R$)', 'IBS (R$)', 'Carga CBS+IBS (%)']);
+    for (const r of res.interp.itens) {
+      const it = res.itensEnviados[r.indice];
+      const nome = nomeItem(it, res.indices[r.indice]);
+      const cod = it?.ncm || it?.nbs || '';
+      const situacao = infoEstado(r.estado).rotulo || r.estado;
+      if (!r.tribCalc || !infoEstado(r.estado).valido) { linhas.push([nome, cod, `${situacao} (fora da conta)`, '', '', '', '']); continue; }
+      const s = resumoItemSN(r.tribCalc);
+      const b = centavos(s.vRBSNitem), c = centavos(s.vCBSSN), i = centavos(s.vIBSSN);
+      tb += b; tc += c; ti += i;
+      linhas.push([nome, cod, situacao, num(b), num(c), num(i), carga(c + i, b)]);
+    }
+    linhas.push(['Total', '', '', num(tb), num(tc), num(ti), carga(tc + ti, tb)]);
+  }
+  return `﻿${[...cab, ...linhas].map(linha).join('\r\n')}\r\n`;
+}

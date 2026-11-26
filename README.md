@@ -41,7 +41,18 @@ com menos de 1024 px, como celular ou janela estreita, aparece só o aviso "Use 
    manual e alíquotas diferentes do padrão.
 4. **Calcular** (ou <kbd>Ctrl</kbd>+<kbd>Enter</kbd>) mostra a prévia do relatório e o botão **Apresentar ao
    cliente**, que gera o PDF A4. **Detalhes técnicos** traz a memória de cálculo, o grupo IBS/CBS, o JSON e o
-   download do XML do grupo (regime regular, com todos os itens válidos).
+   download do XML do grupo (regime regular, com todos os itens válidos). **Baixar planilha (Excel)** gera um `.csv`
+   com cliente, data, versões, item a item e total. Ele usa ponto e vírgula e vírgula decimal, então abre direto no
+   Excel em português. Descrições que parecem fórmula (`=`, `+`, `-`, `@`) viram texto.
+
+**Simulações salvas.** **Salvar** (ou <kbd>Ctrl</kbd>+<kbd>S</kbd>), no topo, guarda a simulação da tela neste
+computador. Ela fica no navegador (localStorage), sem servidor. O topo mostra se a simulação é nova, quando foi
+salva ou se tem **alterações não salvas**. **Simulações salvas** abre a lista com busca por cliente ou CNPJ e o
+último cálculo de cada uma. Na lista dá para **Abrir**, baixar o **Arquivo** (`.json`) e **Excluir**. Também há
+**Abrir arquivo**, para trazer a simulação de outro computador ou de um colega, e **Baixar todas (backup)**.
+Ao trocar de simulação com alterações não salvas, a tela pede confirmação. Uma simulação aberta precisa ser
+calculada de novo, porque o resultado sai sempre da calculadora atual. O limite é de 300 simulações por navegador.
+Como limpar os dados do navegador apaga as simulações, baixe o backup de vez em quando.
 
 Atalhos: <kbd>Enter</kbd> no valor vai para o próximo item (ou cria um novo). Os valores aceitam o formato
 brasileiro (`1.890,00`, `R$ 25`).
@@ -172,7 +183,7 @@ cd ..
 node tests/interface.mjs
 ```
 
-São 143 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
+São 165 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
 `NAVEGADOR=...`):
 
 | Grupo | O que confere |
@@ -183,6 +194,7 @@ São 143 casos que abrem a tela num navegador de verdade (Edge ou Chrome instala
 | `ataques` | XSS em todos os campos, no XML e no nome do arquivo; localStorage corrompido ou adulterado (9 variações); valores e alíquotas inválidos; XML malicioso; colagem de 1.500 linhas; Ctrl+Enter repetido; calculadora fora do ar, 502 em HTML, 429 e lista de produtos fora do ar |
 | `http` | cabeçalhos de segurança e de cache, rotas fechadas (Swagger, api-docs, actuator, traversal, arquivos ocultos), métodos recusados, amplificação, corpo de 8 MB, JSON aninhado, rajada de 700 cálculos (429) |
 | `layout` | desktop em 1280 e 1920 px: duas colunas sem rolagem lateral, painel fixo com Calcular e resultado, tabela cabendo no painel, aviso de resultado desatualizado (e o recado ao cliente sem disparar o aviso), aviso "use no computador" em 800 px |
+| `salvas` | salvar (Ctrl+S) com o resumo do cálculo, status nova/salva/alterada, lista com busca por nome e CNPJ e nome com HTML escapado, começar do zero e reabrir sem a alteração não salva, planilha CSV (BOM, separadores, coluna do Seletivo, fórmula neutralizada), excluir, importar arquivo, arquivo inválido ou malicioso, lista corrompida no navegador, limite de 300 |
 
 Variáveis: `GRUPOS=ataques,http`, `SEMENTE=7`, `VERBOSO=1`, `N_RG=50 N_SN=30` (quantidade de cenários aleatórios).
 Rode as duas baterias depois de qualquer mudança no front, no gateway ou no nginx.

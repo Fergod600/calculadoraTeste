@@ -10,6 +10,7 @@ import { esc, aliqBR, relatorioRG, relatorioSN, htmlApresentacao } from './relat
 import { lerNFe, baseOficial, receitaSimples, lerColagem, LIMITES } from './importar.js';
 import { valorBR, valorTela, resumir, texto } from './formato.js';
 import { VERSAO, CALCULADORAS } from './versao.js';
+import * as Salvas from './simulacoes.js';
 
 // ============================================================ estado
 const hoje = new Date().toISOString().slice(0, 10);
@@ -69,6 +70,7 @@ function normalizar(s) {
   const rg = obj(s.rg);
   const sn = obj(s.sn);
   return {
+    simId: /^[a-z0-9-]{4,40}$/.test(String(s.simId)) ? String(s.simId) : '',
     modo: s.modo === 'sn' ? 'sn' : 'rg',
     cliente: campos(base.cliente, s.cliente, 120),
     rg: { cab: campos(base.rg.cab, rg.cab, 20), itens: lista(rg.itens) },
@@ -79,6 +81,7 @@ function normalizar(s) {
 function salvar() {
   try { localStorage.setItem(CHAVE, JSON.stringify(S)); } catch { /* sem storage */ }
   avisoDesatualizado();
+  statusSimulacao();
 }
 
 // Resultado ao lado dos itens: se algo do cálculo mudar depois de calcular, avisa que o resultado é o anterior.
@@ -92,6 +95,201 @@ function avisoDesatualizado() {
 function carregar() { try { return JSON.parse(localStorage.getItem(CHAVE)); } catch { return null; } }
 
 let S = normalizar(carregar()) || estadoInicial();
+
+// ============================================================ simulações salvas
+// O que é guardado de uma simulação (sem o simId): os dois regimes, o cliente e o regime escolhido.
+const conteudo = (e) => JSON.stringify({ modo: e.modo, cliente: e.cliente, rg: e.rg, sn: e.sn });
+let salvas = Salvas.listar(normalizar);
+let assinaturaSalva = (() => {
+  const r = salvas.find((x) => x.id === S.simId);
+  if (!r) { S.simId = ''; return null; }
+  return conteudo(r.estado);
+})();
+
+const horaBR = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const mudouDesdeSalvar = () => !S.simId || assinaturaSalva !== conteudo(S);
+const semAcento = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const reaisC = (c) => `R$ ${(c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function statusSimulacao() {
+  const el = document.getElementById('sim-atual');
+  if (!el) return;
+  const reg = S.simId && salvas.find((x) => x.id === S.simId);
+  if (!reg) { el.innerHTML = 'Simulação nova<br><span class="text-navy-300">ainda não salva</span>'; return; }
+  el.innerHTML = mudouDesdeSalvar()
+    ? '<span class="font-semibold text-amber-300">Alterações não salvas</span><br><span class="text-navy-300">clique em Salvar</span>'
+    : `Salva em ${esc(horaBR(reg.salvoEm))}<br><span class="text-navy-300">${esc(resumir(reg.estado.cliente.nome || 'sem nome', 34))}</span>`;
+}
+
+function salvarSimulacao() {
+  const atual = !!(resultado && resultado.modo === S.modo && resultado.assinatura === assinatura());
+  const anterior = salvas.find((x) => x.id === S.simId);
+  const estado = normalizar(S);
+  delete estado.simId;
+  const registro = {
+    id: anterior ? anterior.id : Salvas.novoId(),
+    salvoEm: new Date().toISOString(),
+    versao: VERSAO,
+    // Guarda o resumo do último cálculo só se ele corresponde ao que está na tela; senão, mantém o que já havia.
+    resumo: atual ? Salvas.resumoDoResultado(resultado)
+      : (anterior && conteudo(anterior.estado) === conteudo(S) ? anterior.resumo : null),
+    estado,
+  };
+  try {
+    salvas = Salvas.guardar(salvas, registro);
+  } catch (e) {
+    $('#msg-acao').innerHTML = `<span class="text-red-700">Não foi possível salvar: ${esc(e.message)}.</span>`;
+    return false;
+  }
+  S.simId = registro.id;
+  assinaturaSalva = conteudo(S);
+  salvar();
+  $('#sim-atual').innerHTML = '<span class="font-semibold text-emerald-300">Simulação salva ✓</span><br><span class="text-navy-300">neste computador</span>';
+  setTimeout(statusSimulacao, 2500);
+  return true;
+}
+
+/** Antes de trocar a simulação da tela: confirma se há alterações que não foram salvas. */
+function podeTrocar() {
+  const ini = estadoInicial();
+  const vazia = conteudo({ ...ini, cliente: { ...ini.cliente, responsavel: S.cliente.responsavel } });
+  if (!mudouDesdeSalvar() || conteudo(S) === vazia) return true;
+  return confirm('A simulação que está na tela tem alterações que não foram salvas. Continuar mesmo assim e perder essas alterações?');
+}
+
+function abrirSalva(id) {
+  const reg = salvas.find((x) => x.id === id);
+  if (!reg || !podeTrocar()) return;
+  S = { ...normalizar(reg.estado), simId: reg.id };
+  assinaturaSalva = conteudo(S);
+  resultado = null; resultadoClassico = null; errosLocais = {};
+  msgImport('');
+  salvar();
+  fecharSalvas();
+  renderTudo();
+}
+
+function abrirSalvas() {
+  $('#painel-salvas').classList.remove('hidden');
+  document.body.classList.add('overflow-hidden');
+  $('#msg-salvas').innerHTML = '';
+  renderSalvas();
+  $('#busca-salvas').focus();
+}
+function fecharSalvas() {
+  $('#painel-salvas').classList.add('hidden');
+  document.body.classList.remove('overflow-hidden');
+}
+
+function renderSalvas() {
+  const termo = semAcento($('#busca-salvas').value);
+  const digitos = termo.replace(/\D/g, '');
+  const lista = salvas.filter((r) => !termo || semAcento(r.estado.cliente.nome).includes(termo)
+    || (digitos && String(r.estado.cliente.cnpj).replace(/\D/g, '').includes(digitos)));
+  if (!salvas.length) {
+    $('#lista-salvas').innerHTML = '<p class="py-8 text-center text-sm text-slate-500">Nenhuma simulação salva ainda. Monte uma simulação e clique em <b>Salvar</b> (ou <kbd class="rounded border px-1">Ctrl</kbd>+<kbd class="rounded border px-1">S</kbd>).</p>';
+    return;
+  }
+  if (!lista.length) {
+    $('#lista-salvas').innerHTML = '<p class="py-8 text-center text-sm text-slate-500">Nenhuma simulação encontrada com esse nome ou CNPJ.</p>';
+    return;
+  }
+  const linhas = lista.map((r) => {
+    const e = r.estado;
+    const itens = e[e.modo].itens.filter((it) => it.ncm || it.nbs || it.baseCalculo).length;
+    const res = r.resumo;
+    const total = res
+      ? `${reaisC(res.cbs + res.ibs)}<div class="text-[11px] text-slate-500">CBS+IBS sobre ${reaisC(res.base)}${res.calculados < res.itens ? ` · ${res.calculados} de ${res.itens} itens` : ''}</div>`
+      : '<span class="text-xs text-slate-400">não calculada</span>';
+    const naTela = r.id === S.simId ? ' <span class="selo bg-copper-100 text-copper-800">na tela</span>' : '';
+    return `
+      <tr class="border-b border-slate-200 align-top" data-sim="${esc(r.id)}">
+        <td class="py-2 pr-3"><b class="text-navy-800">${esc(e.cliente.nome || 'Sem nome')}</b>${naTela}<div class="text-xs text-slate-500">${esc(e.cliente.cnpj || '')}</div></td>
+        <td class="py-2 pr-3 text-sm">${e.modo === 'sn' ? 'Simples' : 'Regular'}<div class="text-xs text-slate-500">${itens} ${itens === 1 ? 'item' : 'itens'} · venda em ${esc(String(e[e.modo].cab.data).slice(0, 4))}</div></td>
+        <td class="py-2 pr-3 text-right text-sm">${total}</td>
+        <td class="py-2 pr-3 text-sm text-slate-600">${esc(horaBR(r.salvoEm))}</td>
+        <td class="whitespace-nowrap py-2 text-right">
+          <button class="btn-pri py-1" data-sim-abrir="${esc(r.id)}">Abrir</button>
+          <button class="btn-sec py-1" data-sim-arquivo="${esc(r.id)}" title="Baixa um arquivo .json desta simulação">Arquivo</button>
+          <button class="btn-sec py-1 text-red-700" data-sim-excluir="${esc(r.id)}">Excluir</button>
+        </td>
+      </tr>`;
+  }).join('');
+  $('#lista-salvas').innerHTML = `
+    <table class="w-full text-left">
+      <thead><tr class="border-b-2 border-navy-800 text-xs uppercase tracking-wide text-navy-800">
+        <th class="py-2 pr-3">Cliente</th><th class="py-2 pr-3">Regime</th><th class="py-2 pr-3 text-right">Último cálculo</th><th class="py-2 pr-3">Salva em</th><th></th>
+      </tr></thead>
+      <tbody>${linhas}</tbody>
+    </table>
+    <p class="ajuda mt-3">${salvas.length} de ${Salvas.LIMITES_SALVAS.simulacoes} simulações. Ao abrir uma simulação, clique em Calcular para ver o resultado com a calculadora atual.</p>`;
+}
+
+function excluirSalva(id) {
+  const reg = salvas.find((x) => x.id === id);
+  if (!reg) return;
+  if (!confirm(`Excluir a simulação de "${reg.estado.cliente.nome || 'Sem nome'}" deste computador? Não dá para desfazer (a não ser que você tenha baixado o arquivo dela).`)) return;
+  try { salvas = Salvas.excluir(salvas, id); } catch (e) { $('#msg-salvas').innerHTML = `<span class="text-red-700">${esc(e.message)}</span>`; return; }
+  if (S.simId === id) { S.simId = ''; assinaturaSalva = null; salvar(); }
+  renderSalvas();
+}
+
+const dataArquivo = () => new Date().toLocaleDateString('sv-SE');
+function baixarSalva(id) {
+  const reg = salvas.find((x) => x.id === id);
+  if (reg) Salvas.baixar(`simulacao-${Salvas.slug(reg.estado.cliente.nome)}-${dataArquivo()}.json`, Salvas.paraArquivo([reg]), 'application/json');
+}
+function baixarBackup() {
+  if (!salvas.length) { $('#msg-salvas').innerHTML = '<span class="text-slate-600">Não há simulações salvas para baixar.</span>'; return; }
+  Salvas.baixar(`simulacoes-conser-${dataArquivo()}.json`, Salvas.paraArquivo(salvas), 'application/json');
+}
+
+let abrindoArquivos = false;
+async function abrirArquivos(arquivos) {
+  if (abrindoArquivos) return;
+  abrindoArquivos = true;
+  try {
+    const lista = [...(arquivos || [])].slice(0, 20);
+    const avisos = [];
+    let novos = 0, atualizados = 0, ultimo = null;
+    for (const f of lista) {
+      if (f.size > Salvas.LIMITES_SALVAS.bytesArquivo) { avisos.push(`${esc(f.name)}: arquivo grande demais`); continue; }
+      try {
+        const { registros, ignorados } = Salvas.lerArquivo(await f.text(), normalizar);
+        for (const r of registros) {
+          const existente = salvas.find((x) => x.id === r.id);
+          if (existente && existente.salvoEm >= r.salvoEm) continue; // o deste computador é igual ou mais novo
+          if (existente) atualizados++; else novos++;
+          salvas = Salvas.guardar(salvas, r);
+          ultimo = r;
+        }
+        if (ignorados) avisos.push(`${esc(f.name)}: ${ignorados} simulação(ões) com defeito ignorada(s)`);
+      } catch (e) {
+        avisos.push(`${esc(f.name)}: ${esc(e.message)}`);
+      }
+    }
+    const partes = [];
+    if (novos) partes.push(`${novos} simulação(ões) nova(s)`);
+    if (atualizados) partes.push(`${atualizados} atualizada(s)`);
+    $('#msg-salvas').innerHTML = [
+      partes.length ? `<span class="text-emerald-700">Importado: ${partes.join(' e ')}.</span>`
+        : (avisos.length ? '' : '<span class="text-slate-600">Nada novo: as simulações do arquivo já estavam aqui.</span>'),
+      ...avisos.map((a) => `<span class="block text-red-700">${a}</span>`),
+    ].join(' ');
+    renderSalvas();
+    statusSimulacao();
+    // Arquivo com uma simulação só (ex.: recebida de um colega): abre direto.
+    if (lista.length === 1 && novos + atualizados === 1 && ultimo) abrirSalva(ultimo.id);
+  } finally {
+    abrindoArquivos = false;
+  }
+}
+
+function baixarPlanilha() {
+  if (!resultado || resultado.modo !== S.modo) return;
+  Salvas.baixar(`simulacao-${Salvas.slug(S.cliente.nome)}-${dataArquivo()}.csv`, Salvas.planilhaCSV(resultado, S.cliente), 'text/csv;charset=utf-8');
+}
+
 let resultado = null;          // último cálculo
 let resultadoClassico = null;  // resposta de POST /regime-geral (para gerar XML)
 let errosLocais = {};          // { "i:campo" | "cab:campo": mensagem }
@@ -837,7 +1035,8 @@ function renderResultado() {
   let previa = '';
   if (interp.validos) {
     const r = rg ? relatorioRG(resultado, cache.csts[resultado.cab.data]) : relatorioSN(resultado);
-    previa = `<div class="relatorio rounded-md bg-white p-4 shadow-sm">${r.destaque}<div class="mt-4 overflow-x-auto">${r.tabela}</div></div>`;
+    previa = `<div class="relatorio rounded-md bg-white p-4 shadow-sm">${r.destaque}<div class="mt-4 overflow-x-auto">${r.tabela}</div>
+      <div class="mt-3 flex justify-end"><button data-acao="planilha" class="btn-sec" title="Arquivo .csv que abre no Excel">Baixar planilha (Excel)</button></div></div>`;
   }
   const apresentar = interp.validos ? `
     <div class="flex flex-col gap-3 rounded-md bg-navy-800 p-4 text-white md:flex-row md:items-end">
@@ -910,6 +1109,7 @@ const EXEMPLOS = {
 // ============================================================ eventos
 document.addEventListener('input', (ev) => {
   const t = ev.target;
+  if (t.id === 'busca-salvas') { renderSalvas(); return; }
   if (t.dataset.cli) { S.cliente[t.dataset.cli] = t.value; salvar(); return; }
   if (t.dataset.cab) { cur().cab[t.dataset.cab] = t.value; delete errosLocais[`cab:${t.dataset.cab}`]; salvar(); return; }
   if (t.dataset.busca !== undefined) {
@@ -931,6 +1131,7 @@ document.addEventListener('input', (ev) => {
 document.addEventListener('change', (ev) => {
   const t = ev.target;
   if (t.id === 'arq-xml') { importarXmls(t.files).finally(() => { t.value = ''; }); return; }
+  if (t.id === 'arq-simulacao') { abrirArquivos(t.files).finally(() => { t.value = ''; }); return; }
   if (t.dataset.ano !== undefined) {
     const y = Number(t.value);
     cur().cab.data = y === Number(hoje.slice(0, 4)) ? hoje : `${y}-01-15`;
@@ -981,12 +1182,18 @@ document.addEventListener('click', (ev) => {
   }
   if (t.dataset.explicar) { explicar(t.dataset.explicar, t.nextElementSibling); return; }
   if (t.dataset.acao === 'xml') { baixarXml(); return; }
+  if (t.dataset.acao === 'planilha') { baixarPlanilha(); return; }
+  if (t.dataset.simAbrir) { abrirSalva(t.dataset.simAbrir); return; }
+  if (t.dataset.simArquivo) { baixarSalva(t.dataset.simArquivo); return; }
+  if (t.dataset.simExcluir) { excluirSalva(t.dataset.simExcluir); return; }
   switch (t.id) {
     case 'btn-add': adicionarItem(); break;
     case 'btn-colar': $('#painel-colar').classList.toggle('hidden'); $('#txt-colar').focus(); break;
     case 'btn-colar-ok': adicionarColagem(); break;
     case 'btn-colar-cancelar': $('#painel-colar').classList.add('hidden'); break;
     case 'btn-exemplo': {
+      if (!podeTrocar()) break;
+      S.simId = ''; assinaturaSalva = null;
       const ex = EXEMPLOS[S.modo]();
       S[S.modo] = { cab: ex.cab, itens: ex.itens };
       S.cliente = { ...S.cliente, ...ex.cliente };
@@ -994,11 +1201,17 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'btn-limpar':
+      if (!podeTrocar()) break;
+      S.simId = ''; assinaturaSalva = null;
       S[S.modo] = estadoInicial()[S.modo];
       S.cliente = { ...estadoInicial().cliente, responsavel: S.cliente.responsavel };
       resultado = null; errosLocais = {}; msgImport(''); salvar(); renderTudo();
       break;
     case 'btn-calcular': calcular(); break;
+    case 'btn-salvar': salvarSimulacao(); break;
+    case 'btn-salvas': abrirSalvas(); break;
+    case 'btn-fechar-salvas': fecharSalvas(); break;
+    case 'btn-backup': baixarBackup(); break;
     case 'btn-validos': recalcularValidos(); break;
     case 'btn-apresentar': abrirApresentacao(); break;
     case 'btn-fechar-apresentacao': fecharApresentacao(); break;
@@ -1016,6 +1229,8 @@ async function adicionarItem() {
 
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !$('#apresentacao').classList.contains('hidden')) { fecharApresentacao(); return; }
+  if (ev.key === 'Escape' && !$('#painel-salvas').classList.contains('hidden')) { fecharSalvas(); return; }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && String(ev.key).toLowerCase() === 's') { ev.preventDefault(); salvarSimulacao(); return; }
   const t = ev.target;
   // Enter no valor: vai para o próximo item (ou cria um novo) — digitação contínua, sem mouse.
   if (ev.key === 'Enter' && t.dataset?.valor !== undefined) {
@@ -1078,4 +1293,5 @@ async function statusApis() {
 $('#rodape-versao').textContent = `Simulador v${VERSAO} · calculadoras oficiais da Receita Federal: `
   + `Regime Regular ${CALCULADORAS.rg} · Simples Nacional ${CALCULADORAS.sn}.`;
 renderTudo();
+statusSimulacao();
 statusApis();

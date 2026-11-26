@@ -10,12 +10,19 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.2.0] - 2026-11-26
+
 ### Adicionado
 - Layout para computador: dados à esquerda e, à direita, um painel fixo com o botão Calcular e o resultado,
   sempre à vista enquanto os itens são editados.
 - Aviso no painel quando os dados mudam depois do cálculo ("o resultado abaixo ainda é o anterior").
 - Em telas com menos de 1024 px aparece só o aviso "Use no computador".
-- Bateria da interface com o grupo `layout` (12 casos; 143 no total).
+- Simulações salvas neste computador: **Salvar** (Ctrl+S), status da simulação no topo (nova, salva ou com
+  alterações não salvas) e a lista **Simulações salvas**, com busca por cliente ou CNPJ e último cálculo de cada uma.
+  Na lista dá para abrir, baixar o arquivo e excluir. Há confirmação antes de perder alterações.
+- Arquivo de simulação (`.json`): baixar uma ou todas (backup) e abrir o arquivo em outro computador.
+- **Baixar planilha (Excel)** no resultado: `.csv` com cliente, versões, item a item e total, pronto para o Excel em português.
+- Bateria da interface com os grupos `layout` (12 casos) e `salvas` (22 casos); 165 no total.
 - `tools/verificar-atualizacoes.mjs`: avisa quando a Receita lança versão nova das calculadoras ou do banco
   de regras e, com `--aplicar`, prepara a troca numa branch. A troca inclui rebuild, índice de produtos,
   comparação do contrato da API e dos valores de operações típicas, as duas baterias e um relatório em `atualizacoes/`.

@@ -20,7 +20,15 @@
           <p class="text-xs text-navy-200">Conser Contabilidade · CBS, IBS e Imposto Seletivo para os clientes do Seridó</p>
         </div>
       </div>
-      <div id="status-apis" class="flex flex-wrap gap-2 text-xs"></div>
+      <div class="flex items-center gap-4">
+        <!-- Simulação aberta: salvar e lista das salvas (só no layout de computador) -->
+        <div class="hidden items-center gap-2 lg:flex">
+          <span id="sim-atual" class="max-w-[16rem] text-right text-xs leading-tight text-navy-100"></span>
+          <button id="btn-salvar" class="btn-cobre" title="Guarda esta simulação neste computador (Ctrl+S)">Salvar</button>
+          <button id="btn-salvas" class="btn border border-navy-400 text-white hover:bg-navy-700">Simulações salvas</button>
+        </div>
+        <div id="status-apis" class="flex flex-col items-end gap-1 text-xs"></div>
+      </div>
     </div>
   </header>
 
@@ -116,6 +124,30 @@
       <span id="rodape-versao">Valores calculados pelas calculadoras oficiais da Receita Federal.</span>
     </div>
   </footer>
+
+  <!-- Simulações salvas neste computador -->
+  <div id="painel-salvas" class="fixed inset-0 z-40 hidden overflow-auto bg-navy-950/60 p-8" role="dialog" aria-modal="true" aria-labelledby="titulo-salvas">
+    <div class="mx-auto max-w-5xl rounded-md bg-white shadow-xl">
+      <div class="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">
+        <div>
+          <h2 id="titulo-salvas" class="text-lg font-bold text-navy-800">Simulações salvas</h2>
+          <p class="text-xs text-slate-500">Ficam guardadas só neste computador, neste navegador. Para não perder nem levar para outro computador, baixe em arquivo.</p>
+        </div>
+        <button id="btn-fechar-salvas" class="btn-sec">Fechar</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3">
+        <input id="busca-salvas" class="campo max-w-xs" maxlength="60" placeholder="Procurar por cliente ou CNPJ" autocomplete="off">
+        <span class="flex-1"></span>
+        <label class="btn-sec cursor-pointer" title="Arquivo .json baixado por este simulador">
+          Abrir arquivo
+          <input id="arq-simulacao" type="file" accept=".json,application/json" multiple class="sr-only">
+        </label>
+        <button id="btn-backup" class="btn-sec">Baixar todas (backup)</button>
+      </div>
+      <p id="msg-salvas" class="px-5 pt-3 text-sm"></p>
+      <div id="lista-salvas" class="px-5 pb-5 pt-2"></div>
+    </div>
+  </div>
 
   <!-- Apresentação ao cliente (tela cheia; é a única parte impressa) -->
   <div id="apresentacao" class="fixed inset-0 z-50 hidden overflow-auto bg-navy-950/80 p-4 md:p-8"></div>
