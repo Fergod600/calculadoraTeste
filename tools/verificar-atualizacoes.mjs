@@ -10,6 +10,8 @@
 //   opções de --aplicar:
 //     --rg=1.8.0 --sn=1.0.3   força uma versão (para testar ou voltar atrás)
 //     --sem-testes            não roda as baterias (só para ensaio; nunca lance assim)
+//   node tools/verificar-atualizacoes.mjs --ensaio     refaz o caminho todo SEM trocar versão: testa o
+//                                                      script e se o build é reproduzível (esperado: 0 diferenças)
 //
 // Precisa do docker compose rodando (http://localhost:8000, ou BASE=...). Nada é commitado:
 // o script termina dizendo o que revisar e como lançar a versão.
@@ -33,6 +35,7 @@ const NOMES = { rg: 'Regime Regular', sn: 'Simples Nacional' };
 const args = process.argv.slice(2);
 const APLICAR = args.includes('--aplicar');
 const SEM_TESTES = args.includes('--sem-testes');
+const ENSAIO = args.includes('--ensaio');
 const FORCADA = Object.fromEntries(args.map((a) => a.match(/^--(rg|sn)=(\d+\.\d+\.\d+)$/)).filter(Boolean).map((m) => [m[1], m[2]]));
 
 const falhar = (msg) => { console.error(`\n✗ ${msg}`); process.exit(1); };
@@ -271,17 +274,31 @@ async function trocarVersoes(alvo) {
   return java;
 }
 
-async function esperarApis() {
+async function esperarApis(ramo) {
   const fim = Date.now() + 6 * 60 * 1000;
+  let ok = [false, false];
   while (Date.now() < fim) {
-    const ok = await Promise.all([
+    ok = await Promise.all([
       fetch(`${BASE}/rg/calculadora/dados-abertos/ufs`).then((r) => r.ok).catch(() => false),
       fetch(`${BASE}/sn/calculadora/simples-nacional/atividades?data=2027-01-15`).then((r) => r.ok).catch(() => false),
     ]);
     if (ok.every(Boolean)) return;
     await new Promise((r) => setTimeout(r, 5000));
   }
-  falhar('as calculadoras não responderam em 6 minutos depois do rebuild (veja: docker compose logs api-rg api-sn)');
+  const fora = [['rg', 'api-rg'], ['sn', 'api-sn']].filter((_, i) => !ok[i]);
+  const causas = fora.map(([k, servico]) => {
+    let log = '';
+    try { log = compose(['logs', '--tail', '400', servico]); } catch { /* sem log */ }
+    const erro = log.split('\n').find((l) => /SQLITE_ERROR|no such (table|column)|Caused by|Exception:/.test(l))?.replace(/^\S+\s+\|\s*/, '').slice(0, 300) || 'sem erro claro no log';
+    const banco = /SQLITE|no such (table|column)/i.test(log)
+      ? '\n    Parece incompatibilidade com o banco de regras: as duas calculadoras usam o banco do Regime Regular (DB_REF).'
+        + '\n    Se só o Regime Regular mudou, espere a Receita lançar o Simples compatível e atualize os dois juntos.'
+      : '';
+    return `  ${NOMES[k]} não respondeu. Primeiro erro no log:\n    ${erro}${banco}`;
+  });
+  falhar(`as calculadoras não responderam em 6 minutos depois do rebuild:\n${causas.join('\n')}\n`
+    + `  Logs completos: docker compose logs ${fora.map(([, s]) => s).join(' ')}\n`
+    + `  Para desistir: git switch -f main && git branch -D ${ramo} && docker compose up -d --build api-rg api-sn`);
 }
 
 function bateria(script) {
@@ -293,8 +310,9 @@ function bateria(script) {
 }
 
 async function aplicar(atual, novas) {
-  const alvo = { ...novas, ...FORCADA };
-  for (const k of Object.keys(alvo)) if (alvo[k] === atual[k]) delete alvo[k];
+  // --ensaio: refaz o caminho todo com as versões atuais (testa o script e se o build é reproduzível).
+  const alvo = ENSAIO ? { ...atual } : { ...novas, ...FORCADA };
+  if (!ENSAIO) for (const k of Object.keys(alvo)) if (alvo[k] === atual[k]) delete alvo[k];
   if (!Object.keys(alvo).length) { console.log('\nNada para aplicar: as duas calculadoras já estão na última versão.'); return; }
   for (const k of Object.keys(alvo)) if (comparar(alvo[k], atual[k]) < 0) console.log(`  aviso: ${NOMES[k]} vai VOLTAR de ${atual[k]} para ${alvo[k]}`);
   if (git(['status', '--porcelain'])) falhar('há mudanças não commitadas; commite ou descarte antes de aplicar uma atualização');
@@ -305,7 +323,7 @@ async function aplicar(atual, novas) {
   const antes = await fotografar(f);
   const indiceAntes = indice();
 
-  const ramo = `atualiza/${Object.entries(alvo).map(([k, v]) => `${k}-${v}`).join('-')}`;
+  const ramo = ENSAIO ? `atualiza/ensaio-${Date.now()}` : `atualiza/${Object.entries(alvo).map(([k, v]) => `${k}-${v}`).join('-')}`;
   titulo(`2/6 Branch ${ramo}: trocando versões no compose e no Dockerfile`);
   const javaAntes = javaAtual();
   git(['switch', '-c', ramo]);
@@ -316,7 +334,7 @@ async function aplicar(atual, novas) {
   titulo('3/6 Reconstruindo as calculadoras (pode levar vários minutos)');
   const b = spawnSync(DOCKER, ['compose', 'up', '-d', '--build', 'api-rg', 'api-sn'], { cwd: RAIZ, stdio: 'inherit' });
   if (b.status !== 0) falhar(`o build falhou. A branch ${ramo} ficou com as trocas; para desistir: git switch main && git branch -D ${ramo}`);
-  await esperarApis();
+  await esperarApis(ramo);
 
   titulo('4/6 Regerando o índice de produtos');
   execFileSync(process.execPath, [arq('tools/gerar-indice-produtos.mjs')], { cwd: RAIZ, stdio: 'inherit', env: { ...process.env, BASE } });
@@ -338,7 +356,7 @@ async function aplicar(atual, novas) {
   const v = (x, k) => (x?.[k] ? `app ${x[k].app} · banco ${x[k].db} (${x[k].dataDb})` : '?');
   const links = Object.keys(alvo).map((k) => `- ${NOMES[k]}: [${atual[k]} → ${alvo[k]}](https://github.com/ReceitaFederal/${REPOS[k]}/compare/${atual[k]}...${alvo[k]})`);
   const tudoOk = testes ? testes.simulacoes.ok && testes.interface.ok : false;
-  const rel = `# Atualização das calculadoras: ${Object.entries(alvo).map(([k, x]) => `${NOMES[k]} ${atual[k]} → ${x}`).join(' · ')}
+  const rel = `# ${ENSAIO ? 'Ensaio (sem troca de versão)' : 'Atualização das calculadoras'}: ${Object.entries(alvo).map(([k, x]) => `${NOMES[k]} ${atual[k]} → ${x}`).join(' · ')}
 
 Gerado por \`tools/verificar-atualizacoes.mjs\` em ${hoje}, na branch \`${ramo}\`.
 
@@ -394,10 +412,12 @@ ${testes ? Object.entries(testes).map(([n, t]) => `- ${t.ok ? '✓' : '✗'} \`$
   gravar(nomeRel, rel);
 
   // ---------------- CHANGELOG
-  const log = ler('CHANGELOG.md');
-  const nota = `### Alterado\n${Object.entries(alvo).map(([k, x]) => `- Calculadora oficial do ${NOMES[k]} atualizada de ${atual[k]} para ${x}.`).join('\n')}\n`
-    + `- Valores de referência que mudaram: ${vals.mudou} de ${depois.valores.length} (relatório: \`${nomeRel}\`). Descreva aqui o que muda para o contador.\n`;
-  gravar('CHANGELOG.md', log.replace(/^## \[Não lançado\]\n/m, `## [Não lançado]\n\n${nota}`));
+  if (!ENSAIO) {
+    const log = ler('CHANGELOG.md');
+    const nota = `### Alterado\n${Object.entries(alvo).map(([k, x]) => `- Calculadora oficial do ${NOMES[k]} atualizada de ${atual[k]} para ${x}.`).join('\n')}\n`
+      + `- Valores de referência que mudaram: ${vals.mudou} de ${depois.valores.length} (relatório: \`${nomeRel}\`). Descreva aqui o que muda para o contador.\n`;
+    gravar('CHANGELOG.md', log.replace(/^## \[Não lançado\]\n/m, `## [Não lançado]\n\n${nota}`));
+  }
 
   titulo('Pronto');
   console.log(`  Relatório: ${nomeRel}`);
@@ -412,5 +432,5 @@ ${testes ? Object.entries(testes).map(([n, t]) => `- ${t.ok ? '✓' : '✗'} \`$
 
 // ------------------------------------------------------------------
 const { atual, novas } = await verificar();
-if (APLICAR) await aplicar(atual, novas);
+if (APLICAR || ENSAIO) await aplicar(atual, novas);
 else if (Object.keys(novas).length) console.log('\nPara aplicar: node tools/verificar-atualizacoes.mjs --aplicar');
