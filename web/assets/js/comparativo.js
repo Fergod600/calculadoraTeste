@@ -128,32 +128,98 @@ export function compararRG(res, itensTela, cab, compras = null) {
 // Hoje, PIS e Cofins estão dentro do DAS (uma parte da alíquota efetiva). A partir de 2027, essa parte vira
 // CBS dentro do DAS (pCBSSN, que a calculadora oficial aplica) e o IBS do DAS começa pequeno. ICMS, ISS e os
 // demais tributos do DAS (IRPJ, CSLL, CPP, IPI) ficam como estão até 2028. 2026 é teste: a conta não muda.
-// Quem recolhe CBS/IBS por fora do Simples (CRT 3, regime regular de IBS/CBS) ainda não entra no comparativo.
+//
+// Dentro × fora do DAS (LC 214/2025, art. 41): a partir de 2027 a empresa do Simples pode recolher CBS e IBS
+// pelo regime regular. Aí a CBS e o IBS saem do DAS, a empresa paga as alíquotas cheias sobre as vendas,
+// desconta o crédito de CBS/IBS das compras e o comprador aproveita o crédito cheio. A calculadora do Simples
+// não calcula esse lado (só marca a CBS do DAS como pendente): ele vem da calculadora do Regime Regular,
+// com os mesmos itens (res.fora) e as compras do período (créditos).
+
+/** Créditos de CBS/IBS das compras (regime regular), em centavos. Fornecedor do Simples fica fora da conta. */
+export function creditosReforma(compras) {
+  if (!compras?.tela?.length) return null;
+  const r = { cbs: 0, ibs: 0, usadas: 0, simples: 0, fora: 0 };
+  compras.tela.forEach((c, i) => {
+    if (c.fornecedorSimples) { r.simples++; return; }
+    const x = compras.calc?.porCompra?.[i];
+    if (!x?.tribCalc) { r.fora++; return; }
+    const t = resumoItemRG(x.tribCalc);
+    r.cbs += Math.round(Number(t.vCBS || 0) * 100);
+    r.ibs += Math.round(Number(t.vIBS || 0) * 100);
+    r.usadas++;
+  });
+  r.total = r.cbs + r.ibs;
+  return r;
+}
 
 /**
- * @param res  resultado do cálculo do Simples
- * @param cab  cabeçalho atual: hojeDAS (alíquota efetiva do DAS, %) e hojePartilhaPC (PIS + Cofins, % do DAS)
+ * @param res      resultado do cálculo do Simples (interp; fora = { porItem, erro } da calculadora do Regime Regular)
+ * @param cab      cabeçalho atual: hojeDAS (alíquota efetiva do DAS, %) e hojePartilhaPC (PIS + Cofins, % do DAS)
+ * @param compras  opcional: { tela: compras da tela, calc: { porCompra } } (créditos de quem recolhe por fora)
  */
-export function compararSN(res, cab, totais) {
+export function compararSN(res, cab, compras = null) {
   const ano = Number(String(res.cab?.data || '').slice(0, 4));
   const porFora = res.cab?.tpRegimeIBSCBS === '2';
-  const centavos = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) : 0);
-  const receita = centavos(totais?.['Receita bruta (vRBSNtot)']);
-  const cbs = centavos(totais?.CBS);
-  const ibs = centavos(totais?.IBS);
+  const c = (v) => (Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) : 0);
   const efetiva = pct(cab.hojeDAS);
   const partilha = pct(cab.hojePartilhaPC);
   const incompleto = !efetiva || !partilha;
-  const das = aplica(receita, efetiva);
-  const pc = Math.round((das * partilha) / 100);
-  const demais = das - pc;
   const teste = ano <= 2026;
+  const calcFora = !teste && !!res.fora && !res.fora.erro;
+
+  // Itens calculados no Simples. Com CRT 3 a calculadora do Simples põe a CBS/IBS do DAS em "pendente":
+  // somada de volta, ela é o que a empresa pagaria se ficasse dentro do DAS.
+  const linhas = [];
+  for (const r of res.interp?.itens || []) {
+    if (!r.tribCalc) continue;
+    const t = r.tribCalc;
+    const rg = calcFora ? res.fora.porItem?.[r.indice] : null;
+    const reg = rg?.tribCalc ? resumoItemRG(rg.tribCalc) : null;
+    linhas.push({
+      indice: r.indice, receita: c(t.vRBSNitem),
+      cbs: c(t.vCBSSN) + (porFora ? c(t.vCBSPendSusp) : 0),
+      ibs: c(t.vIBSSN) + (porFora ? c(t.vIBSPendSusp) : 0),
+      reg: reg ? { cbs: c(reg.vCBS), ibs: c(reg.vIBS) } : null,
+    });
+  }
+  const soma = (ls, f) => ls.reduce((a, l) => a + f(l), 0);
+  const dasDe = (receita) => {
+    const das = aplica(receita, efetiva);
+    const pc = Math.round((das * partilha) / 100);
+    return { das, pc, demais: das - pc };
+  };
+
+  // Dentro × fora, só com os itens que as duas calculadoras aceitaram.
+  let dentroFora = null;
+  if (calcFora) {
+    const ls = linhas.filter((l) => l.reg);
+    const receita = soma(ls, (l) => l.receita);
+    const { demais } = dasDe(receita);
+    const dentro = { demais, cbs: soma(ls, (l) => l.cbs), ibs: soma(ls, (l) => l.ibs) };
+    dentro.total = dentro.demais + dentro.cbs + dentro.ibs;
+    dentro.creditoCliente = dentro.cbs + dentro.ibs;
+    const creditos = creditosReforma(compras);
+    const fora = { demais, cbs: soma(ls, (l) => l.reg.cbs), ibs: soma(ls, (l) => l.reg.ibs), creditos };
+    fora.total = fora.demais + fora.cbs + fora.ibs - (creditos?.total || 0);
+    fora.creditoCliente = fora.cbs + fora.ibs;
+    dentroFora = { receita, itens: ls.length, semFora: linhas.length - ls.length, dentro, fora, diferenca: fora.total - dentro.total, semCompras: !creditos };
+  }
+
+  // Hoje × com a reforma. Quem recolhe por fora compara com o lado "por fora" (mesmos itens).
+  const base = porFora && dentroFora ? linhas.filter((l) => l.reg) : linhas;
+  const receita = soma(base, (l) => l.receita);
+  const { pc, demais } = dasDe(receita);
   const hoje = { pc, demais };
-  const noAno = teste ? { pc, demais, cbs: 0, ibs: 0 } : { pc: 0, demais, cbs, ibs };
+  let noAno;
+  if (teste) noAno = { pc, demais, cbs: 0, ibs: 0, creditos: 0 };
+  else if (porFora && dentroFora) noAno = { pc: 0, demais, cbs: dentroFora.fora.cbs, ibs: dentroFora.fora.ibs, creditos: dentroFora.fora.creditos?.total || 0 };
+  else noAno = { pc: 0, demais, cbs: soma(base, (l) => l.cbs), ibs: soma(base, (l) => l.ibs), creditos: 0 };
   const totalHoje = pc + demais;
-  const totalAno = noAno.pc + noAno.demais + noAno.cbs + noAno.ibs;
+  const totalAno = noAno.pc + noAno.demais + noAno.cbs + noAno.ibs - noAno.creditos;
   return {
     modo: 'sn', ano, teste, porFora, incompleto, efetiva, partilha,
-    venda: receita, hoje, noAno, totalHoje, totalAno, diferenca: totalAno - totalHoje,
+    semCalculoFora: porFora && !teste && !dentroFora, foraErro: res.fora?.erro || '',
+    venda: receita, hoje, noAno, totalHoje, totalAno, diferenca: totalAno - totalHoje, dentroFora,
+    aliqFora: { cbs: res.cab?.aliqCbs, uf: res.cab?.aliqIbsUf, mun: res.cab?.aliqIbsMun },
   };
 }

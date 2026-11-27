@@ -188,17 +188,32 @@ export function planilhaCSV(res, cliente, cmp = null, projecao = null) {
     linhas.push(['Total', '', '', num(tb), num(tc), num(ti), carga(tc + ti, tb)]);
   }
   // Comparativo hoje × com a reforma (regime regular), quando houver
-  if (cmp?.modo === 'sn' && cmp.venda > 0 && !cmp.incompleto && !cmp.porFora) {
+  if (cmp?.modo === 'sn' && cmp.venda > 0 && !cmp.incompleto && !cmp.semCalculoFora) {
     const n = cmp.noAno, h = cmp.hoje, a = cmp.ano;
-    linhas.push([], [`Hoje × com a reforma (${a}) · DAS`], ['No DAS', 'Hoje (R$)', `Em ${a} (R$)`],
+    const fora = cmp.porFora && !cmp.teste;
+    linhas.push([], [`Hoje × com a reforma (${a}) · ${fora ? 'CBS e IBS por fora do DAS' : 'DAS'}`], [fora ? 'Tributo' : 'No DAS', 'Hoje (R$)', `Em ${a} (R$)`],
       ['PIS + Cofins', num(h.pc), num(n.pc)],
       ['Demais tributos do DAS', num(h.demais), num(n.demais)],
-      ['CBS', '', num(n.cbs)],
-      ['IBS', '', num(n.ibs)],
-      ['Total do DAS', num(cmp.totalHoje), num(cmp.totalAno)],
+      [fora ? 'CBS (por fora)' : 'CBS', '', num(n.cbs)],
+      [fora ? 'IBS (por fora)' : 'IBS', '', num(n.ibs)],
+      ...(fora && n.creditos ? [['(−) Crédito de CBS/IBS das compras', '', num(n.creditos)]] : []),
+      [fora ? 'Total a pagar' : 'Total do DAS', num(cmp.totalHoje), num(cmp.totalAno)],
       ['Diferença', '', num(cmp.diferenca)],
       [`Sobre a receita de ${num(cmp.venda)} (%)`, carga(cmp.totalHoje, cmp.venda), carga(cmp.totalAno, cmp.venda)],
       [`DAS de hoje: alíquota efetiva ${String(cmp.efetiva).replace('.', ',')}%, com ${String(cmp.partilha).replace('.', ',')}% de PIS e Cofins.`]);
+    const df = cmp.dentroFora;
+    if (df?.receita) {
+      const d = df.dentro, f = df.fora;
+      linhas.push([], [`Dentro × fora do DAS (${a})`], ['Tributo', 'Dentro do DAS (R$)', 'Por fora (R$)'],
+        ['DAS sem CBS e IBS', num(d.demais), num(f.demais)],
+        ['CBS', num(d.cbs), num(f.cbs)],
+        ['IBS', num(d.ibs), num(f.ibs)],
+        ['(−) Crédito de CBS/IBS das compras', '', num(f.creditos?.total || 0)],
+        ['Total a pagar', num(d.total), num(f.total)],
+        ['Diferença (por fora − dentro)', '', num(df.diferenca)],
+        ['Crédito para quem compra da empresa', num(d.creditoCliente), num(f.creditoCliente)],
+        [`Por fora: CBS ${String(cmp.aliqFora?.cbs ?? '').replace('.', ',')}% e IBS ${String(cmp.aliqFora?.uf ?? '').replace('.', ',')}% + ${String(cmp.aliqFora?.mun ?? '').replace('.', ',')}%, pela calculadora do Regime Regular, sobre a receita de ${num(df.receita)}.${df.semCompras ? ' Sem compras informadas (sem créditos).' : ''}`]);
+    }
   } else if (cmp && cmp.modo !== 'sn' && cmp.venda > 0) {
     const n = cmp.noAno, h = cmp.hoje, a = cmp.ano;
     linhas.push([], [`Hoje × com a reforma (${a})`], ['Tributo', 'Hoje (R$)', `Em ${a} (R$)`],

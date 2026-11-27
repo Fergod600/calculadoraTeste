@@ -151,37 +151,41 @@ export function relatorioSN(res) {
 /** Comparativo do Simples Nacional: o DAS de hoje contra o DAS com CBS/IBS (veja compararSN). */
 function comparativoSNHTML(cmp, { cliente = false } = {}) {
   const a = cmp.ano;
-  if (cmp.porFora) {
-    return cliente ? '' : `
-      <div class="comparativo">
-        <h3 class="text-sm font-bold uppercase tracking-wide text-navy-800">Hoje × com a reforma</h3>
-        <p class="mt-1 text-sm text-slate-600">O comparativo ainda não cobre quem recolhe CBS e IBS por fora do Simples (regime regular de IBS/CBS). Para essa empresa, use o comparativo do Lucro Presumido/Real como referência dos valores por fora.</p>
-      </div>`;
-  }
   if (cmp.incompleto) {
     return cliente ? '' : `
       <div class="comparativo">
         <h3 class="text-sm font-bold uppercase tracking-wide text-navy-800">Hoje × com a reforma (${a})</h3>
-        <p class="mt-1 text-sm text-slate-600">Para comparar com o DAS de hoje, informe na seção 2, em "Impostos de hoje", a <b>alíquota efetiva do DAS</b> e a <b>parte de PIS + Cofins no DAS</b> (as duas estão no extrato do PGDAS-D).</p>
+        <p class="mt-1 text-sm text-slate-600">Para comparar com o DAS de hoje${cmp.teste ? '' : ' e com recolher CBS e IBS por fora do DAS'}, informe na seção 2, em "Impostos de hoje", a <b>alíquota efetiva do DAS</b> e a <b>parte de PIS + Cofins no DAS</b> (as duas estão no extrato do PGDAS-D).</p>
+      </div>`;
+  }
+  if (cmp.semCalculoFora) {
+    return cliente ? '' : `
+      <div class="comparativo">
+        <h3 class="text-sm font-bold uppercase tracking-wide text-navy-800">Hoje × com a reforma (${a})</h3>
+        <p class="mt-1 text-sm text-red-700">Não foi possível calcular a CBS e o IBS por fora do DAS na calculadora do Regime Regular${cmp.foraErro ? ` (${esc(cmp.foraErro)})` : ''}. Calcule de novo.</p>
       </div>`;
   }
   const h = cmp.hoje;
   const n = cmp.noAno;
+  const fora = cmp.porFora && !cmp.teste;
   const traco = '<span class="text-slate-400">—</span>';
   const linha = (rotulo, hoje, ano, nota = '') => `
     <tr class="border-b border-slate-200"><td>${rotulo}${nota ? `<div class="nota-cmp text-[11px] leading-snug text-slate-500">${nota}</div>` : ''}</td><td class="num">${hoje}</td><td class="num">${ano}</td></tr>`;
   const linhas = [
-    linha('PIS + Cofins (dentro do DAS)', reais(h.pc), cmp.teste ? reais(n.pc) : traco, cmp.teste ? '' : 'em 2027 essa parte do DAS vira CBS'),
+    linha('PIS + Cofins (dentro do DAS)', reais(h.pc), cmp.teste ? reais(n.pc) : traco, cmp.teste ? '' : fora ? 'em 2027 sai do DAS: a empresa passa a pagar a CBS por fora' : 'em 2027 essa parte do DAS vira CBS'),
     linha('Demais tributos do DAS', reais(h.demais), reais(n.demais), 'IRPJ, CSLL, CPP, ICMS, ISS e IPI: iguais até 2028'),
-    cmp.teste ? '' : linha('CBS (dentro do DAS)', traco, reais(n.cbs)),
-    cmp.teste ? '' : linha('IBS (dentro do DAS)', traco, reais(n.ibs)),
+    cmp.teste ? '' : linha(fora ? 'CBS (por fora, regime regular)' : 'CBS (dentro do DAS)', traco, reais(n.cbs)),
+    cmp.teste ? '' : linha(fora ? 'IBS (por fora, regime regular)' : 'IBS (dentro do DAS)', traco, reais(n.ibs)),
+    fora && n.creditos ? linha('Crédito de CBS/IBS das compras', traco, `−${reais(n.creditos)}`) : '',
   ].join('');
   const dif = cmp.diferenca;
   const manchete = cmp.teste
     ? `Em ${a}, o DAS <b>não muda</b>: a CBS e o IBS de teste não pesam para a empresa do Simples.`
     : dif === 0
-      ? `Em ${a}, o DAS desta venda ficaria <b>igual</b> ao de hoje.`
-      : `Em ${a}, o DAS desta venda ficaria <b class="${dif > 0 ? 'text-red-700' : 'text-emerald-700'}">${reais(Math.abs(dif))} ${dif > 0 ? 'maior' : 'menor'}</b>: de ${reais(cmp.totalHoje)} para ${reais(cmp.totalAno)}.`;
+      ? `Em ${a}, ${fora ? 'esta venda pagaria' : 'o DAS desta venda ficaria'} <b>igual</b> ao de hoje.`
+      : fora
+        ? `Em ${a}, recolhendo CBS e IBS por fora do DAS, esta venda pagaria <b class="${dif > 0 ? 'text-red-700' : 'text-emerald-700'}">${reais(Math.abs(dif))} ${dif > 0 ? 'a mais' : 'a menos'}</b>: de ${reais(cmp.totalHoje)} para ${reais(cmp.totalAno)}.`
+        : `Em ${a}, o DAS desta venda ficaria <b class="${dif > 0 ? 'text-red-700' : 'text-emerald-700'}">${reais(Math.abs(dif))} ${dif > 0 ? 'maior' : 'menor'}</b>: de ${reais(cmp.totalHoje)} para ${reais(cmp.totalAno)}.`;
   const fmt = (v) => v.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
   return `
     <div class="comparativo">
@@ -189,16 +193,64 @@ function comparativoSNHTML(cmp, { cliente = false } = {}) {
       <p class="mt-1 text-sm text-slate-700">${manchete}</p>
       <table class="mt-3 w-full text-sm">
         <thead><tr class="border-b-2 border-navy-800 text-xs uppercase tracking-wide text-navy-800">
-          <th>No DAS</th><th class="num">Hoje</th><th class="num">Em ${a}</th>
+          <th>${fora ? 'Tributo' : 'No DAS'}</th><th class="num">Hoje</th><th class="num">Em ${a}</th>
         </tr></thead>
         <tbody>${linhas}</tbody>
         <tfoot>
-          <tr class="font-semibold text-navy-800"><td>Total do DAS</td><td class="num">${reais(cmp.totalHoje)}</td><td class="num">${reais(cmp.totalAno)}</td></tr>
+          <tr class="font-semibold text-navy-800"><td>${fora ? 'Total a pagar' : 'Total do DAS'}</td><td class="num">${reais(cmp.totalHoje)}</td><td class="num">${reais(cmp.totalAno)}</td></tr>
           <tr class="text-slate-600"><td>Sobre a receita de ${reais(cmp.venda)}</td><td class="num">${porcento(cmp.totalHoje, cmp.venda)}</td><td class="num">${porcento(cmp.totalAno, cmp.venda)}</td></tr>
         </tfoot>
       </table>
-      <p class="mt-2 text-[11px] leading-snug text-slate-500">DAS de hoje com alíquota efetiva de ${fmt(cmp.efetiva)}%, dos quais ${fmt(cmp.partilha)}% são PIS e Cofins. Com a reforma, a CBS e o IBS usam os percentuais informados para o DAS.</p>
-      ${cliente ? '' : '<ul class="mt-2 list-disc space-y-0.5 pl-5 text-xs text-slate-600"><li>Dentro do Simples, a mudança costuma ser pequena. Para clientes que vendem a outras empresas, vale avaliar recolher CBS e IBS por fora do Simples, porque o comprador passa a ter crédito integral.</li></ul>'}
+      <p class="mt-2 text-[11px] leading-snug text-slate-500">DAS de hoje com alíquota efetiva de ${fmt(cmp.efetiva)}%, dos quais ${fmt(cmp.partilha)}% são PIS e Cofins. ${fora ? 'Por fora, a CBS e o IBS são os do regime regular (quadro abaixo).' : 'Com a reforma, a CBS e o IBS usam os percentuais informados para o DAS.'}</p>
+    </div>
+    ${dentroForaHTML(cmp, { cliente })}`;
+}
+
+/** Quadro "dentro × fora do DAS" (a partir de 2027): o que a empresa paga e o crédito que dá a quem compra dela. */
+function dentroForaHTML(cmp, { cliente = false } = {}) {
+  const df = cmp.dentroFora;
+  if (!df || !df.receita) return '';
+  const a = cmp.ano;
+  const { dentro: d, fora: f } = df;
+  const cred = f.creditos;
+  const traco = '<span class="text-slate-400">—</span>';
+  const linha = (rotulo, x, y, nota = '') => `
+    <tr class="border-b border-slate-200"><td>${rotulo}${nota ? `<div class="nota-cmp text-[11px] leading-snug text-slate-500">${nota}</div>` : ''}</td><td class="num">${x}</td><td class="num">${y}</td></tr>`;
+  const linhas = [
+    linha('DAS sem CBS e IBS', reais(d.demais), reais(f.demais), 'IRPJ, CSLL, CPP, ICMS, ISS e IPI'),
+    linha('CBS', reais(d.cbs), reais(f.cbs), 'dentro: percentual do DAS · por fora: alíquota cheia, com as reduções do produto'),
+    linha('IBS', reais(d.ibs), reais(f.ibs)),
+    cred ? linha('Crédito de CBS/IBS das compras', traco, `−${reais(cred.total)}`, 'só por fora') : '',
+  ].join('');
+  const dif = df.diferenca;
+  const manchete = (dif === 0
+    ? 'Recolhendo CBS e IBS por fora do DAS, esta venda pagaria <b>o mesmo</b>.'
+    : `Recolhendo CBS e IBS por fora do DAS, esta venda pagaria <b class="${dif > 0 ? 'text-red-700' : 'text-emerald-700'}">${reais(Math.abs(dif))} ${dif > 0 ? 'a mais' : 'a menos'}</b> (${reais(d.total)} dentro, ${reais(f.total)} por fora).`)
+    + ` Em troca, quem compra da empresa aproveitaria <b>${reais(f.creditoCliente)}</b> de crédito, em vez de ${reais(d.creditoCliente)}.`;
+  const avisos = cliente ? [] : [
+    df.semCompras ? 'Sem compras informadas: por fora, a empresa desconta o crédito de CBS/IBS das compras. Informe as compras do período em "Compras do período" para a conta ficar justa.' : '',
+    cred?.simples ? `${cred.simples} compra(s) de fornecedor do Simples: o crédito (a CBS/IBS do DAS dele) não aparece na nota e ficou fora da conta.` : '',
+    cred?.fora ? `${cred.fora} compra(s) não foram aceitas pela calculadora e ficaram fora da conta.` : '',
+    df.semFora ? `${df.semFora} item(ns) não foram aceitos pela calculadora do Regime Regular e ficaram fora desta comparação.` : '',
+  ].filter(Boolean);
+  const al = cmp.aliqFora || {};
+  return `
+    <div class="comparativo dentro-fora mt-4">
+      <h3 class="text-sm font-bold uppercase tracking-wide text-navy-800">Dentro × fora do DAS (${a})</h3>
+      <p class="mt-1 text-sm text-slate-700">${manchete}</p>
+      <table class="mt-3 w-full text-sm">
+        <thead><tr class="border-b-2 border-navy-800 text-xs uppercase tracking-wide text-navy-800">
+          <th>Tributo</th><th class="num">Dentro do DAS</th><th class="num">Por fora</th>
+        </tr></thead>
+        <tbody>${linhas}</tbody>
+        <tfoot>
+          <tr class="font-semibold text-navy-800"><td>Total a pagar</td><td class="num">${reais(d.total)}</td><td class="num">${reais(f.total)}</td></tr>
+          <tr class="text-slate-600"><td>Crédito para quem compra da empresa</td><td class="num">${reais(d.creditoCliente)}</td><td class="num">${reais(f.creditoCliente)}</td></tr>
+        </tfoot>
+      </table>
+      <p class="mt-2 text-[11px] leading-snug text-slate-500">Por fora: CBS de ${aliqBR(al.cbs)}% e IBS de ${aliqBR(al.uf)}% + ${aliqBR(al.mun)}%, calculados pela calculadora oficial do Regime Regular sobre a receita de ${reais(df.receita)}.
+        Recolher por fora costuma compensar para quem vende a outras empresas, que aproveitam o crédito maior, e tem muitas compras com crédito. Para quem vende ao consumidor final, o crédito maior não ajuda o comprador.</p>
+      ${avisos.length ? `<ul class="mt-2 list-disc space-y-0.5 pl-5 text-xs text-amber-800">${avisos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     </div>`;
 }
 
@@ -278,7 +330,7 @@ export function htmlApresentacao(res, cliente, csts, cmp = null, projecao = '') 
   const r = rg ? relatorioRG(res, csts) : relatorioSN(res);
   const cli = cliente;
   const emitido = res.emitidoEm.toLocaleDateString('pt-BR');
-  const mostraCmp = cmp && cmp.venda > 0 && !cmp.incompleto && !cmp.porFora;
+  const mostraCmp = cmp && cmp.venda > 0 && !cmp.incompleto && !cmp.semCalculoFora;
   return `
     <div class="nao-imprime mx-auto mb-3 flex max-w-[820px] flex-wrap items-center justify-end gap-2">
       <span class="mr-auto text-sm text-white/80">Prévia do relatório. Use "Salvar PDF" e escolha <b>Salvar como PDF</b> na impressora.</span>

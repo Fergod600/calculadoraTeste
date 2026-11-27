@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
-const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo,projecao,compras').split(',');
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo,projecao,compras,foradas').split(',');
 const SEMENTE = Number(process.env.SEMENTE || 20261125);
 const NAVEGADOR = process.env.NAVEGADOR || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -251,7 +251,7 @@ async function grupoRequisicoes() {
   ps = obs(await calcularNaTela()); c = ps[0]?.corpo;
   const i0 = c?.itens?.[0];
   registrar(G, 'SN: tudo como texto; atividade e alíquotas do cabeçalho em cada item', c?.tpDoc === '55' && c.CRT === '1' && c.data === '2027-03-10' && i0?.cAtivSN === '01' && i0.pCBSSN === '0.62' && i0.pIBSSN === '0' && i0.baseCalculo === '1890.00' && i0.valorImpostoSeletivo === '0.00', JSON.stringify(c).slice(0, 400));
-  registrar(G, 'SN: não chama o endpoint clássico', !pedidos.some((p) => /regime-geral$/.test(p.url)), pedidos.map((p) => p.url).join(' '));
+  registrar(G, 'SN: não chama o endpoint clássico', !pedidos.some((p) => /\/rg\/calculadora\/regime-geral$/.test(p.url)), pedidos.map((p) => p.url).join(' '));
 
   // e) item com erro de validação não gera pedido
   await abrirCom(estadoRG([{ descricao: 'sem código', baseCalculo: '10' }]));
@@ -783,21 +783,21 @@ async function grupoComparativo() {
   // ---- Simples: DAS de hoje × DAS com CBS/IBS
   const sn = await pagina.evaluate(async () => {
     const { compararSN } = await import('/assets/js/comparativo.js');
-    const tot = { 'Receita bruta (vRBSNtot)': '1000.00', CBS: '6.20', IBS: '0.00' };
-    const res = (data, tpRegimeIBSCBS = '') => ({ cab: { data, tpRegimeIBSCBS } });
+    const interp = { itens: [{ indice: 0, estado: 'CALCULADO', tribCalc: { vRBSNitem: '1000.00', vCBSSN: '6.20', vIBSSN: '0.00' } }] };
+    const res = (data, tpRegimeIBSCBS = '') => ({ cab: { data, tpRegimeIBSCBS }, interp });
     const cab = { hojeDAS: '7,3', hojePartilhaPC: '15,5' };
     return {
-      a2027: compararSN(res('2027-03-10'), cab, tot),
-      a2026: compararSN(res('2026-12-10'), cab, tot),
-      incompleto: compararSN(res('2027-03-10'), { hojeDAS: '7,3', hojePartilhaPC: '' }, tot),
-      porFora: compararSN(res('2027-03-10', '2'), cab, tot),
+      a2027: compararSN(res('2027-03-10'), cab),
+      a2026: compararSN(res('2026-12-10'), cab),
+      incompleto: compararSN(res('2027-03-10'), { hojeDAS: '7,3', hojePartilhaPC: '' }),
+      porFora: compararSN(res('2027-03-10', '2'), cab),
     };
   });
   const s27 = sn.a2027;
   registrar(G, 'Simples 2027: a parte de PIS/Cofins do DAS vira CBS; o resto do DAS não muda',
     s27.hoje.pc === 1132 && s27.hoje.demais === 6168 && s27.noAno.pc === 0 && s27.noAno.demais === 6168 && s27.noAno.cbs === 620 && s27.diferenca === 620 - 1132, JSON.stringify({ hoje: s27.hoje, noAno: s27.noAno }));
   registrar(G, 'Simples 2026: o DAS não muda', sn.a2026.teste && sn.a2026.diferenca === 0, String(sn.a2026.diferenca));
-  registrar(G, 'Simples sem a alíquota do DAS ou sem a partilha: comparativo incompleto; por fora: fora do comparativo', sn.incompleto.incompleto && sn.porFora.porFora, '');
+  registrar(G, 'Simples sem a alíquota do DAS ou sem a partilha: comparativo incompleto; por fora sem o cálculo do Regime Regular: avisa', sn.incompleto.incompleto && sn.porFora.porFora && sn.porFora.semCalculoFora, '');
   await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100', descricao: 'Vestido' }]));
   await calcularNaTela();
   registrar(G, 'Simples sem os dados do DAS: o painel pede a alíquota efetiva e a partilha', /informe na seção 2/.test(await texto('#comparativo')), await texto('#comparativo'));
@@ -949,7 +949,7 @@ async function grupoCompras() {
   registrar(G, 'mudar as compras deixa o resultado desatualizado', await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none'), '');
   await pagina.click('button[data-modo="sn"]');
   await espera(400);
-  registrar(G, 'no Simples a seção de compras some', await pagina.$eval('#secao-compras', (e) => e.classList.contains('hidden')), '');
+  registrar(G, 'no Simples a seção de compras fica só com os campos da reforma', !(await pagina.$eval('#secao-compras', (e) => e.classList.contains('hidden'))) && !(await pagina.$('#cab-hojeIndustria')) && !(await pagina.$('[data-ck="hojeCredICMS"]')), '');
   await pagina.click('button[data-modo="rg"]');
   await espera(400);
   await pagina.click('#btn-exemplo');
@@ -958,9 +958,115 @@ async function grupoCompras() {
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
+// ================================================================== 11. Simples: dentro × fora do DAS
+async function grupoForaDAS() {
+  const G = 'foradas';
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100' }]));
+  // ---- contas, com respostas montadas (centavos exatos)
+  const u = await pagina.evaluate(async () => {
+    const { compararSN } = await import('/assets/js/comparativo.js');
+    const sn = (receita, cbs, ibs, pendCbs = '0.00') => ({ estado: 'CALCULADO', tribCalc: { vRBSNitem: receita, vCBSSN: cbs, vIBSSN: ibs, vCBSPendSusp: pendCbs, vIBSPendSusp: '0.00' } });
+    const rg = (cbs, ibs) => ({ estado: 'CALCULADO', tribCalc: { IBSCBS: { gIBSCBS: { vBC: '0', gCBS: { vCBS: cbs }, gIBSUF: { vIBSUF: '0' }, vIBS: ibs } } } });
+    const cab = { hojeDAS: '7,3', hojePartilhaPC: '15,5' };
+    const al = { aliqCbs: '8.8', aliqIbsUf: '0.05', aliqIbsMun: '0.05' };
+    const base = (tp, itens, fora) => ({ cab: { data: '2027-03-10', tpRegimeIBSCBS: tp, ...al }, interp: { itens: itens.map((x, i) => ({ indice: i, ...x })) }, fora });
+    const compras = { tela: [{ fornecedorSimples: false }, { fornecedorSimples: true }, { fornecedorSimples: false }], calc: { porCompra: { 0: rg('30.00', '0.50'), 2: { estado: 'INCONSISTENCIA_ENTRADA' } } } };
+    const dentro = compararSN(base('', [sn('1000.00', '6.20', '0.00')], { porItem: { 0: rg('88.00', '1.00') } }), cab, compras);
+    const semCompras = compararSN(base('', [sn('1000.00', '6.20', '0.00')], { porItem: { 0: rg('88.00', '1.00') } }), cab, null);
+    // CRT 3: a calculadora do Simples põe a CBS do DAS em "pendente"
+    const porFora = compararSN(base('2', [sn('1000.00', '0.00', '0.00', '6.20')], { porItem: { 0: rg('88.00', '1.00') } }), cab, compras);
+    const recusado = compararSN(base('', [sn('1000.00', '6.20', '0.00'), sn('500.00', '3.10', '0.00')], { porItem: { 0: rg('88.00', '1.00'), 1: { estado: 'INCONSISTENCIA_ENTRADA' } } }), cab, null);
+    const falhou = compararSN(base('2', [sn('1000.00', '0.00', '0.00', '6.20')], { porItem: {}, erro: 'HTTP 502' }), cab, null);
+    const a2026 = compararSN({ ...base('', [sn('1000.00', '6.20', '0.00')], null), cab: { data: '2026-12-10', tpRegimeIBSCBS: '' } }, cab, null);
+    return { dentro, semCompras, porFora, recusado, falhou, a2026 };
+  });
+  const d = u.dentro.dentroFora;
+  registrar(G, 'dentro do DAS: DAS sem PIS/Cofins + CBS/IBS do DAS; o comprador aproveita o mesmo valor de crédito',
+    d && d.dentro.demais === 6168 && d.dentro.cbs === 620 && d.dentro.total === 6788 && d.dentro.creditoCliente === 620, JSON.stringify(d?.dentro));
+  registrar(G, 'por fora: DAS sem CBS/IBS + CBS/IBS cheias − créditos das compras (só de fornecedor do regime regular)',
+    d && d.fora.demais === 6168 && d.fora.cbs === 8800 && d.fora.ibs === 100 && d.fora.creditos.total === 3050 && d.fora.total === 6168 + 8900 - 3050 && d.diferenca === d.fora.total - d.dentro.total,
+    JSON.stringify(d?.fora));
+  registrar(G, 'por fora: o comprador aproveita a CBS e o IBS cheios', d?.fora.creditoCliente === 8900, String(d?.fora.creditoCliente));
+  registrar(G, 'compras: fornecedor do Simples e compra recusada ficam fora da conta, e são contadas',
+    d?.fora.creditos.usadas === 1 && d.fora.creditos.simples === 1 && d.fora.creditos.fora === 1, JSON.stringify(d?.fora.creditos));
+  registrar(G, 'sem compras: por fora sem créditos, e a conta avisa', u.semCompras.dentroFora.semCompras && u.semCompras.dentroFora.fora.total === 6168 + 8900, JSON.stringify(u.semCompras.dentroFora.fora));
+  const pf = u.porFora;
+  registrar(G, 'empresa que já recolhe por fora: hoje × reforma usa o lado por fora, e o "dentro" soma a CBS pendente do DAS',
+    pf.porFora && pf.noAno.cbs === 8800 && pf.noAno.creditos === 3050 && pf.totalAno === 6168 + 8900 - 3050 && pf.dentroFora.dentro.cbs === 620, JSON.stringify(pf.noAno));
+  const rc = u.recusado.dentroFora;
+  registrar(G, 'item recusado pela calculadora do Regime Regular fica fora da comparação dentro × fora (nos dois lados)',
+    rc.semFora === 1 && rc.receita === 100000 && rc.dentro.cbs === 620 && u.recusado.venda === 150000, JSON.stringify({ semFora: rc.semFora, receita: rc.receita, venda: u.recusado.venda }));
+  registrar(G, 'falha na calculadora do Regime Regular: empresa por fora fica sem comparativo, com o motivo',
+    u.falhou.semCalculoFora && u.falhou.foraErro === 'HTTP 502' && !u.falhou.dentroFora, JSON.stringify({ s: u.falhou.semCalculoFora, e: u.falhou.foraErro }));
+  registrar(G, '2026: sem dentro × fora (a opção vale de 2027 em diante)', u.a2026.teste && !u.a2026.dentroFora, '');
+
+  // ---- na tela, com as calculadoras de verdade
+  const itens = [{ ncm: '62044200', baseCalculo: '1.890,00', descricao: 'Vestidos' }, { ncm: '04061090', cClassTrib: '200003', baseCalculo: '300', descricao: 'Queijo' }, { ncm: '34011190', baseCalculo: '200', descricao: 'Sabão' }];
+  await abrirCom(estadoSN(itens, { hojeDAS: '7,3', hojePartilhaPC: '15,5' }));
+  const ps = obs(await calcularNaTela());
+  const rgp = ps.find((p) => /regime-geral$/.test(p.url))?.corpo;
+  registrar(G, 'Simples 2027: os mesmos itens vão à calculadora do Regime Regular, com CST, alíquotas cheias e cidade',
+    rgp && rgp.itens.length === 3 && rgp.itens.every((x) => x.cst === x.cClassTrib.slice(0, 3) && x.aliquotasNominais?.cbs === 8.8 && x.aliquotasNominais.ibsEstadual === 0.05)
+      && rgp.uf === 'RN' && rgp.municipio === 2402006 && rgp.tpDoc === 55 && rgp.itens[0].baseCalculo === 1890,
+    JSON.stringify(rgp).slice(0, 400));
+  const api = respostas['/rg/calculadora/observabilidade/regime-geral'];
+  const cbsApi = (api?.objetos || []).reduce((a, o) => a + Math.round(Number(o.tribCalc?.IBSCBS?.gIBSCBS?.gCBS?.vCBS ?? 0) * 100), 0);
+  const df = await texto('.dentro-fora');
+  const reaisTxt = (c) => `R$ ${(c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  registrar(G, 'quadro dentro × fora: CBS por fora igual à soma da calculadora do Regime Regular, centavo a centavo',
+    /DENTRO × FORA DO DAS \(2027\)/i.test(df) && cbsApi > 0 && df.includes(reaisTxt(cbsApi)), `${reaisTxt(cbsApi)} | ${df.slice(0, 300)}`);
+  registrar(G, 'quadro mostra o crédito para quem compra e avisa que faltam as compras', /Crédito para quem compra da empresa/.test(df) && /Sem compras informadas/.test(df), '');
+  // compras no Simples: só os campos da reforma
+  const sec = await texto('#secao-compras');
+  registrar(G, 'Simples 2027: seção de compras aparece, sem os campos de crédito de hoje', /por fora do DAS/.test(sec)
+    && !(await pagina.$('#cab-hojeIndustria')), sec.slice(0, 160));
+  await (await pagina.$('#arq-compras')).uploadFile('exemplos/nfe-exemplo-compra-fornecedor-regular.xml');
+  await pagina.waitForFunction(() => /Importei/.test(document.querySelector('#msg-compras')?.innerText || ''), { timeout: 60000 });
+  registrar(G, 'importar compra deixa o resultado desatualizado', await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none'), '');
+  const ps2 = obs(await calcularNaTela());
+  const df2 = await texto('.dentro-fora');
+  registrar(G, 'com as compras: crédito de CBS/IBS só no lado por fora', ps2.filter((p) => /regime-geral$/.test(p.url)).length === 2 && /Crédito de CBS\/IBS das compras só por fora — −R\$ \d/.test(df2) && !/Sem compras informadas/.test(df2), df2.slice(0, 400));
+  // empresa que já recolhe por fora
+  await pagina.click('summary[class*="cursor-pointer"]').catch(() => {});
+  await pagina.evaluate(() => { const s = document.querySelector('#cab-situacao'); s.value = '3|2'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+  await espera(200);
+  const ps3 = obs(await calcularNaTela());
+  const snp = ps3.find((p) => /simples-nacional$/.test(p.url))?.corpo;
+  const cmp = await texto('#comparativo');
+  registrar(G, 'situação "recolhe por fora" (CRT 3): hoje × reforma com a CBS e o IBS por fora e o total a pagar',
+    snp?.CRT === '3' && snp.tpRegimeIBSCBS === '2' && /CBS \(por fora, regime regular\)/.test(cmp) && /Total a pagar/.test(cmp) && /DENTRO × FORA/i.test(cmp), cmp.slice(0, 300));
+  await pagina.click('#btn-apresentar');
+  await espera(400);
+  const ap = await texto('#apresentacao');
+  registrar(G, 'relatório do cliente traz o dentro × fora, sem os avisos para o contador', /DENTRO × FORA DO DAS/i.test(ap) && /Crédito para quem compra/.test(ap) && !/Informe as compras/.test(ap), '');
+  await pagina.click('#btn-fechar-apresentacao');
+  const csv = await pagina.evaluate(async () => {
+    let conteudo = '';
+    const original = URL.createObjectURL;
+    URL.createObjectURL = (b) => { b.text().then((t) => { conteudo = t; }); return 'blob:teste'; };
+    document.querySelector('[data-acao="planilha"]').click();
+    await new Promise((r) => setTimeout(r, 300));
+    URL.createObjectURL = original;
+    return conteudo;
+  });
+  registrar(G, 'planilha traz o dentro × fora', /Dentro × fora do DAS \(2027\)/.test(csv) && /^Crédito para quem compra da empresa;/m.test(csv) && /^CBS \(por fora\);/m.test(csv), csv.split('\r\n').slice(-14).join(' | '));
+  // calculadora do Regime Regular fora do ar
+  interceptar = (req) => (/observabilidade\/regime-geral$/.test(req.url()) ? 'abortar' : undefined);
+  await calcularNaTela();
+  interceptar = null;
+  const cmpErro = await texto('#comparativo');
+  registrar(G, 'Regime Regular fora do ar: o Simples calcula e o comparativo explica que faltou o lado por fora', /Não foi possível calcular a CBS e o IBS por fora/.test(cmpErro) && /Pronto!/.test(await texto('#resultado')), cmpErro.slice(0, 200));
+  // 2026: só o Simples
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100' }], { data: '2026-12-10', hojeDAS: '7,3', hojePartilhaPC: '15,5' }));
+  const ps4 = obs(await calcularNaTela());
+  registrar(G, 'Simples 2026: sem pedido ao Regime Regular, sem quadro dentro × fora e sem seção de compras',
+    !ps4.some((p) => /regime-geral$/.test(p.url)) && !(await pagina.$('.dentro-fora')) && (await pagina.$eval('#secao-compras', (e) => e.classList.contains('hidden'))), '');
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
 // ------------------------------------------------------------------ execução
 const inicio = Date.now();
-const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao, compras: grupoCompras };
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao, compras: grupoCompras, foradas: grupoForaDAS };
 for (const g of GRUPOS) {
   if (!mapa[g]) continue;
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }

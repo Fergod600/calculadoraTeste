@@ -44,7 +44,8 @@ const estadoInicial = () => ({
   modo: 'rg',
   cliente: { nome: '', cnpj: '', responsavel: '', obs: '' },
   rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '', hojeISS: '', ibsReferencia: IBS_REFERENCIA_PADRAO, hojeIndustria: false }, itens: [itemVazio()], compras: [] },
-  sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '' }, itens: [itemVazio()] },
+  // Simples: uf, município e alíquotas servem ao lado "recolher CBS/IBS por fora do DAS" (calculadora do Regime Regular).
+  sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '', uf: 'RN', municipio: '2402006', ...ALIQ_PADRAO }, itens: [itemVazio()], compras: [] },
 });
 
 /**
@@ -80,7 +81,7 @@ function normalizar(s) {
     modo: s.modo === 'sn' ? 'sn' : 'rg',
     cliente: campos(base.cliente, s.cliente, 120),
     rg: { cab: campos(base.rg.cab, rg.cab, 20), itens: lista(rg.itens), compras: normalizarCompras(rg.compras) },
-    sn: { cab: campos(base.sn.cab, sn.cab, 20), itens: lista(sn.itens) },
+    sn: { cab: campos(base.sn.cab, sn.cab, 20), itens: lista(sn.itens), compras: normalizarCompras(sn.compras) },
   };
 }
 
@@ -92,7 +93,7 @@ function salvar() {
 
 // Resultado ao lado dos itens: se algo do cálculo mudar depois de calcular, avisa que o resultado é o anterior.
 const SO_COMPARATIVO = /^(hoje|valorVenda$|ibsReferencia$)/;
-const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens, compras: S.modo === 'rg' ? cur().compras : undefined }, (k, v) => (SO_COMPARATIVO.test(k) ? undefined : v));
+const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens, compras: cur().compras }, (k, v) => (SO_COMPARATIVO.test(k) ? undefined : v));
 function avisoDesatualizado() {
   const el = document.getElementById('aviso-desatualizado');
   if (!el) return;
@@ -460,6 +461,10 @@ async function renderCabecalho() {
     const atividades = await carregarAtividades(c.data, c.tpDoc);
     const opsAtiv = [['', 'Escolha a atividade…'], ...atividades.map((a) => [a.codigo, `${a.codigo} · ${resumir(a.descricao, 85)}${a.rotuloCurtoAnexo ? ` (Anexo ${a.rotuloCurtoAnexo})` : ''}`])];
     const situacao = `${c.CRT}|${c.tpRegimeIBSCBS || ''}`;
+    const muns = comAliq ? await carregarMunicipios(c.uf) : [];
+    const campoMun = muns.length
+      ? sel('municipio', c.municipio, muns.map((m) => [codMun(m), nomeMun(m)]))
+      : inp('municipio', c.municipio, 'inputmode="numeric" placeholder="Código IBGE"');
     html = [
       campoCab('ano', 'Ano da venda', campoAno(c)),
       campoCab('tpDoc', 'Para quem a empresa vende?', sel('tpDoc', c.tpDoc, OPS_DESTINO), 'col-span-2'),
@@ -475,11 +480,18 @@ async function renderCabecalho() {
           ${campoCab('hojePartilhaPC', 'PIS + Cofins: parte do DAS (%)', `${inp('hojePartilhaPC', c.hojePartilhaPC, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 15,5"')}<span class="ajuda">Soma da partilha de PIS e Cofins na faixa (Anexo I, faixa 1: 2,76 + 12,74).</span>`, 'col-span-2 md:col-span-3')}
         </div>
       </div>`,
-      `<div class="col-span-2 md:col-span-6">${detalhes('op-mais', 'Mais opções da operação', `
+      `<div class="col-span-2 md:col-span-6">${detalhes('op-mais', `Mais opções da operação ${comAliq ? `<span class="font-normal text-slate-500">· por fora do DAS: CBS ${aliqBR(c.aliqCbs)}%, IBS ${aliqBR(c.aliqIbsUf)}% + ${aliqBR(c.aliqIbsMun)}%</span>` : ''}`, `
         <div class="grid grid-cols-2 gap-3 rounded border border-slate-200 p-3 md:grid-cols-6">
           ${campoCab('data', 'Data exata da venda', inp('data', c.data, 'type="date"'))}
           <div class="col-span-2">${campoCab('situacao', 'Situação da empresa', `<select id="cab-situacao" data-situacao class="campo">${SITUACAO_SN.map(([v, t]) => `<option value="${v}" ${v === situacao ? 'selected' : ''}>${t}</option>`).join('')}</select>`)}</div>
           <div class="col-span-2">${campoCab('tpEnteGov', 'Venda para o governo?', sel('tpEnteGov', c.tpEnteGov, OPS_ENTE))}</div>
+          ${comAliq ? `
+          <p class="col-span-2 text-xs text-slate-600 md:col-span-6">Para comparar com <b>recolher CBS e IBS por fora do DAS</b> (regime regular), a partir de 2027:</p>
+          ${campoCab('uf', 'Estado', sel('uf', c.uf, UFS.map((u) => [u, u])))}
+          ${campoCab('municipio', 'Cidade da empresa', campoMun, 'col-span-2')}
+          ${campoCab('aliqCbs', 'CBS por fora (%)', inp('aliqCbs', c.aliqCbs, 'inputmode="decimal"'))}
+          ${campoCab('aliqIbsUf', 'IBS estadual por fora (%)', inp('aliqIbsUf', c.aliqIbsUf, 'inputmode="decimal"'))}
+          ${campoCab('aliqIbsMun', 'IBS municipal por fora (%)', inp('aliqIbsMun', c.aliqIbsMun, 'inputmode="decimal"'))}` : ''}
         </div>`)}</div>`,
     ].join('');
     $('#dica-cabecalho').textContent = 'A atividade e as alíquotas efetivas valem para todos os itens. Se algum item for diferente, ajuste em "Mais opções" do próprio item.';
@@ -960,7 +972,8 @@ async function calcularAgora(somenteIndices) {
     resultado = { modo: S.modo, interp, aviso: r.aviso, indices, porOriginal, soValidos: !!somenteIndices,
       itensEnviados: itens.map((x) => ({ ...x })), cab: { ...m.cab }, emitidoEm: new Date() };
     resultadoClassico = null;
-    if (rg) resultado.compras = await calcularCompras(m);
+    resultado.compras = rg || ano() >= 2027 ? await calcularCompras(m) : null;
+    if (!rg) resultado.fora = await calcularForaSN(m, itens);
     if (!somenteIndices) marcarErrosApi(interp, indices);
     // Com todos os itens válidos no regime regular, a resposta clássica permite gerar o XML do grupo.
     if (rg && !interp.parcial) {
@@ -1109,10 +1122,32 @@ function renderResultado() {
 /** Comparativo hoje × reforma do último cálculo (regime regular), com os impostos de hoje que estão na tela. */
 function comparativoAtual() {
   if (!resultado || resultado.modo !== S.modo || !resultado.interp.validos) return null;
-  if (S.modo !== 'rg') return compararSN(resultado, cur().cab, totaisSN(resultado.interp.bruto));
   const compras = cur().compras || [];
+  if (S.modo !== 'rg') return compararSN(resultado, cur().cab, compras.length ? { tela: compras, calc: resultado.compras } : null);
   return compararRG(resultado, cur().itens, cur().cab, compras.length ? { tela: compras, industria: cur().cab.hojeIndustria === true, calc: resultado.compras } : null);
 }
+// ============================================================ Simples: recolher CBS/IBS por fora do DAS
+/** Os itens do Simples na calculadora do Regime Regular, com as alíquotas cheias (lado "por fora"). */
+async function calcularForaSN(m, itensSN) {
+  if (ano() < 2027) return null;
+  const itens = itensSN.map((it) => ({
+    ncm: it.ncm, nbs: it.nbs, cClassTrib: it.cClassTrib, cst: /^\d{6}$/.test(it.cClassTrib || '') ? it.cClassTrib.slice(0, 3) : '',
+    baseCalculo: it.baseCalculo, quantidade: '', unidade: '',
+    aliqCbs: m.cab.aliqCbs, aliqIbsUf: m.cab.aliqIbsUf, aliqIbsMun: m.cab.aliqIbsMun, usaIS: false,
+  }));
+  const cab = { ...m.cab, hora: '12:00', ...(itens.some((x) => !vazio(x.nbs)) ? { tpDoc: '' } : {}) };
+  try {
+    const r = await chamar(`${API.rg}/observabilidade/regime-geral`, { method: 'POST', body: JSON.stringify(payloadRG(cab, itens)) });
+    if (!r.ok || !r.corpo || typeof r.corpo !== 'object') return { porItem: {}, erro: `HTTP ${r.status}` };
+    const interp = interpretar(r.corpo, itens.length);
+    const porItem = {};
+    interp.itens.forEach((x) => { porItem[x.indice] = x; });
+    return { porItem };
+  } catch (e) {
+    return { porItem: {}, erro: e.message };
+  }
+}
+
 // ============================================================ compras do período (créditos)
 /** Manda as compras à calculadora oficial como a venda do fornecedor (crédito de CBS/IBS). */
 async function calcularCompras(m) {
@@ -1147,7 +1182,9 @@ const msgCompras = (html) => { const el = document.getElementById('msg-compras')
 function renderCompras() {
   const sec = document.getElementById('secao-compras');
   if (!sec) return;
-  if (S.modo !== 'rg') { sec.classList.add('hidden'); sec.innerHTML = ''; return; }
+  // No Simples, as compras só contam para quem recolhe CBS/IBS por fora do DAS (a partir de 2027).
+  const sn = S.modo === 'sn';
+  if (sn && ano() < 2027) { sec.classList.add('hidden'); sec.innerHTML = ''; return; }
   sec.classList.remove('hidden');
   const compras = cur().compras || [];
   const c = cur().cab;
@@ -1159,11 +1196,11 @@ function renderCompras() {
         ${ck(i, 'ncm', 'NCM', cp.ncm, 'maxlength="10" inputmode="numeric" placeholder="8 dígitos"')}
         ${ck(i, 'cClassTrib', 'Tratamento', cp.cClassTrib, 'maxlength="6" inputmode="numeric" list="dl-cclasstrib-todos"')}
         ${ck(i, 'baseCalculo', 'Base CBS/IBS (R$)', cp.baseCalculo, 'inputmode="decimal" placeholder="0,00"')}
-        ${ck(i, 'hojeValorCompra', 'Valor da compra (R$)', cp.hojeValorCompra, 'inputmode="decimal" placeholder="= base"')}
+        ${sn ? '' : `${ck(i, 'hojeValorCompra', 'Valor da compra (R$)', cp.hojeValorCompra, 'inputmode="decimal" placeholder="= base"')}
         ${ck(i, 'hojeCredICMS', 'Crédito ICMS hoje (R$)', cp.hojeCredICMS, 'inputmode="decimal" placeholder="0,00"')}
         ${ck(i, 'hojeCredIPI', 'Crédito IPI hoje (R$)', cp.hojeCredIPI, 'inputmode="decimal" placeholder="0,00"')}
-        ${ck(i, 'hojeCredPisCofins', 'Crédito PIS/Cofins hoje (R$)', cp.hojeCredPisCofins, 'inputmode="decimal" placeholder="Lucro Real: 9,25%" title="Só no Lucro Real. Em branco: estimativa de 9,25% sobre a compra sem o ICMS. Compra com alíquota zero ou monofásica: 0"')}
-        <label class="col-span-2 flex items-end gap-2 pb-2 text-xs text-slate-600"><input type="checkbox" data-compra="${i}" data-ck="fornecedorSimples" ${cp.fornecedorSimples ? 'checked' : ''}> Fornecedor do Simples</label>
+        ${ck(i, 'hojeCredPisCofins', 'Crédito PIS/Cofins hoje (R$)', cp.hojeCredPisCofins, 'inputmode="decimal" placeholder="Lucro Real: 9,25%" title="Só no Lucro Real. Em branco: estimativa de 9,25% sobre a compra sem o ICMS. Compra com alíquota zero ou monofásica: 0"')}`}
+        <label class="${sn ? 'col-span-1' : 'col-span-2'} flex items-end gap-2 pb-2 text-xs text-slate-600"><input type="checkbox" data-compra="${i}" data-ck="fornecedorSimples" ${cp.fornecedorSimples ? 'checked' : ''}> Fornecedor do Simples</label>
         <div class="flex items-end justify-end pb-1"><button class="text-xs text-slate-500 underline hover:text-red-700" data-remover-compra="${i}">Remover</button></div>
       </div>
     </article>`).join('');
@@ -1179,9 +1216,10 @@ function renderCompras() {
         ${compras.length ? '<button data-acao="limpar-compras" class="btn-sec">Remover todas</button>' : ''}
       </span>
     </div>
-    <p class="ajuda mb-2">Com as compras, o comparativo e a projeção descontam os créditos. Hoje: crédito de ICMS e, no Lucro Real, de PIS/Cofins (9,25%).
+    ${sn ? `<p class="ajuda mb-2">Só entram na conta de <b>recolher CBS e IBS por fora do DAS</b>: por fora, a empresa desconta o crédito de CBS e IBS das compras,
+      calculado pela calculadora oficial. Dentro do DAS não há crédito. Use as compras do mesmo período das vendas.</p>` : `<p class="ajuda mb-2">Com as compras, o comparativo e a projeção descontam os créditos. Hoje: crédito de ICMS e, no Lucro Real, de PIS/Cofins (9,25%).
       Com a reforma: crédito amplo de CBS e IBS, calculado pela calculadora oficial. Use as compras do mesmo período das vendas.</p>
-    <label class="mb-2 flex items-center gap-2 text-xs text-slate-600"><input id="cab-hojeIndustria" type="checkbox" ${c.hojeIndustria ? 'checked' : ''}> A empresa é indústria (aproveita o crédito de IPI hoje)</label>
+    <label class="mb-2 flex items-center gap-2 text-xs text-slate-600"><input id="cab-hojeIndustria" type="checkbox" ${c.hojeIndustria ? 'checked' : ''}> A empresa é indústria (aproveita o crédito de IPI hoje)</label>`}
     <p id="msg-compras" class="mb-2 space-y-0.5 text-sm"></p>
     <div class="space-y-2">${cartoes || '<p class="text-sm text-slate-500">Nenhuma compra informada.</p>'}</div>`;
 }
@@ -1228,7 +1266,7 @@ async function importarCompras(arquivos) {
     renderCompras();
     const simples = novas.filter((x) => x.fornecedorSimples).length;
     msgCompras(`<span class="text-emerald-800">Importei <b>${novas.length}</b> compra(s). Calcule de novo para ver os créditos.</span>
-      ${simples ? `<span class="block text-amber-800">${simples} de fornecedor do Simples: entra o crédito de ICMS permitido, mas o crédito de CBS/IBS (pago no DAS dele) fica fora da conta.</span>` : ''}
+      ${simples ? `<span class="block text-amber-800">${simples} de fornecedor do Simples: ${S.modo === 'sn' ? 'o' : 'entra o crédito de ICMS permitido, mas o'} crédito de CBS/IBS (pago no DAS dele) fica fora da conta.</span>` : ''}
       ${dets.length > usar.length + Math.max(0, dets.length - espaco) ? '<span class="block text-amber-800">Itens sem NCM foram ignorados.</span>' : ''}
       ${falhas.length ? `<span class="block text-red-700">Não li: ${falhas.join('; ')}</span>` : ''}`);
   } finally {
@@ -1439,7 +1477,7 @@ document.addEventListener('click', (ev) => {
       if (!podeTrocar()) break;
       S.simId = ''; assinaturaSalva = null;
       const ex = EXEMPLOS[S.modo]();
-      S[S.modo] = { cab: { ...estadoInicial()[S.modo].cab, ...ex.cab }, itens: ex.itens.map((x) => ({ ...itemVazio(), ...x })), ...(S.modo === 'rg' ? { compras: [] } : {}) };
+      S[S.modo] = { cab: { ...estadoInicial()[S.modo].cab, ...ex.cab }, itens: ex.itens.map((x) => ({ ...itemVazio(), ...x })), compras: [] };
       S.cliente = { ...S.cliente, ...ex.cliente };
       resultado = null; errosLocais = {}; msgImport(''); salvar(); renderTudo();
       break;

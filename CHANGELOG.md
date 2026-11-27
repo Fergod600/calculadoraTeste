@@ -10,6 +10,23 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.8.0] - 2026-11-27
+
+### Adicionado
+- **Simples: dentro × fora do DAS** (a partir de 2027). Novo quadro no painel, no relatório do cliente e na planilha.
+  Compara o que a empresa paga e o crédito que dá a quem compra dela:
+  - dentro do DAS, com a CBS e o IBS do DAS;
+  - recolhendo CBS e IBS por fora, pelo regime regular, com os itens calculados pela calculadora oficial do
+    Regime Regular e o crédito de CBS/IBS das compras descontado.
+- **Compras do período no Simples** (a partir de 2027), só com os campos do crédito de CBS/IBS.
+- Estado, cidade e alíquotas "por fora do DAS" em "Mais opções da operação" do Simples.
+- Grupo `foradas` na bateria da interface (21 casos).
+
+### Alterado
+- Empresa do Simples que já recolhe CBS/IBS por fora (CRT 3) agora tem comparativo: hoje × CBS/IBS por fora,
+  com os créditos das compras. Antes, o painel só dizia que esse caso não era coberto.
+- O comparativo do Simples soma os itens calculados, e não mais os totais da resposta. Os valores são os mesmos.
+
 ## [0.7.1] - 2026-11-27
 
 ### Adicionado
