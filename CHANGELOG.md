@@ -10,6 +10,23 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.7.1] - 2026-11-27
+
+### Adicionado
+- Página **Licenças e avisos** (`licencas.html`, link no rodapé): aviso sobre os resultados, produto independente
+  e não oficial da Receita Federal, versões das calculadoras em uso e o texto da licença MIT da Receita.
+- `TERCEIROS.md` com os componentes de terceiros e suas licenças.
+
+### Alterado
+- Aviso legal mais claro no rodapé da tela e no relatório do cliente: é simulação, não é apuração, declaração nem
+  guia de pagamento. Com comparativo, avisa que os impostos de hoje podem ser estimados; com projeção, que a
+  referência de 2029 em diante é estimada.
+
+### Segurança
+- O site deixou de servir arquivos de build que estavam acessíveis pela pasta montada no nginx (`package.json`,
+  `package-lock.json`, `tailwind.config.js`, `src/` e `node_modules/`). Não havia dado sigiloso neles, mas
+  revelavam as dependências e as versões usadas.
+
 ## [0.7.0] - 2026-11-27
 
 ### Alterado

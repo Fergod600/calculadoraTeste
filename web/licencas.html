@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Licenças e avisos · Simulador da Reforma Tributária</title>
+  <link rel="icon" href="assets/img/logo-conser.jpg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body class="min-h-screen bg-slate-100 font-sans text-slate-800 antialiased">
+  <header class="bg-navy-800 text-white">
+    <div class="mx-auto flex max-w-4xl items-center justify-between gap-4 px-6 py-3">
+      <div class="flex items-center gap-3">
+        <img src="assets/img/logo-conser.jpg" alt="Conser Contabilidade" class="h-12 w-12 rounded-full bg-white">
+        <div>
+          <p class="text-lg font-bold leading-tight tracking-tight">Simulador da Reforma Tributária</p>
+          <p class="text-xs text-navy-200">Licenças e avisos</p>
+        </div>
+      </div>
+      <a href="./" class="btn bg-white text-navy-800 hover:bg-navy-50">Voltar ao simulador</a>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-4xl space-y-6 px-6 py-8">
+    <section id="aviso" class="rounded-md border border-copper-200 bg-white p-6 shadow-sm">
+      <h1 class="text-xl font-bold text-navy-800">Aviso sobre os resultados</h1>
+      <ul class="mt-3 list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-700">
+        <li>O simulador faz <b>estimativas</b>. Não é apuração, declaração nem guia de pagamento, e não substitui a análise do contador para decisões da empresa.</li>
+        <li>CBS, IBS e Imposto Seletivo são calculados pelas calculadoras oficiais da Receita Federal com os dados e as alíquotas informados na tela. Se os dados estiverem errados, o resultado também estará.</li>
+        <li>Os impostos de hoje (PIS, Cofins, ICMS, ISS, IPI e o DAS) vêm da nota fiscal ou são <b>estimados</b> a partir do regime e das alíquotas informadas. A estimativa não trata substituição tributária, DIFAL, produtos monofásicos, ISS fixo nem benefícios fiscais específicos.</li>
+        <li>As alíquotas de referência de 2029 em diante ainda não foram fixadas. A projeção usa a referência informada na tela, que é uma estimativa.</li>
+        <li>As regras mudam. O resultado vale para as regras das calculadoras na data em que foi emitido.</li>
+      </ul>
+    </section>
+
+    <section id="independente" class="rounded-md bg-white p-6 shadow-sm">
+      <h2 class="text-lg font-bold text-navy-800">Produto independente</h2>
+      <p class="mt-2 text-sm leading-relaxed text-slate-700">
+        Este simulador foi feito para a Conser Contabilidade. <b>Não é um produto oficial da Receita Federal</b> e não é endossado por ela.
+        Ele usa, sem alteração, as calculadoras que a Receita publica como código aberto:
+      </p>
+      <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
+        <li><a class="text-navy-700 underline" href="https://github.com/ReceitaFederal/calculadora-rtc-regime-regular" rel="noopener noreferrer">calculadora-rtc-regime-regular</a>, versão <span data-calc="rg">—</span></li>
+        <li><a class="text-navy-700 underline" href="https://github.com/ReceitaFederal/calculadora-rtc-simples-nacional" rel="noopener noreferrer">calculadora-rtc-simples-nacional</a>, versão <span data-calc="sn">—</span></li>
+      </ul>
+      <p class="mt-2 text-xs text-slate-500">Simulador v<span data-calc="versao">—</span>.</p>
+    </section>
+
+    <section id="licencas" class="rounded-md bg-white p-6 shadow-sm">
+      <h2 class="text-lg font-bold text-navy-800">Licenças de terceiros</h2>
+      <table class="mt-3 w-full text-left text-sm">
+        <thead><tr class="border-b border-slate-300 text-xs uppercase tracking-wide text-slate-500"><th class="py-1 pr-3">Componente</th><th class="py-1 pr-3">Uso</th><th class="py-1">Licença</th></tr></thead>
+        <tbody class="divide-y divide-slate-100 text-slate-700">
+          <tr><td class="py-1.5 pr-3">Calculadoras RTC da Receita Federal</td><td class="py-1.5 pr-3">cálculo de CBS, IBS e Imposto Seletivo</td><td class="py-1.5">MIT, © 2026 Receita Federal do Brasil</td></tr>
+          <tr><td class="py-1.5 pr-3">Tailwind CSS 3.4.16</td><td class="py-1.5 pr-3">estilos da tela</td><td class="py-1.5">MIT, © Tailwind Labs, Inc.</td></tr>
+          <tr><td class="py-1.5 pr-3">Archivo (Google Fonts)</td><td class="py-1.5 pr-3">fonte da tela</td><td class="py-1.5">SIL Open Font License 1.1</td></tr>
+        </tbody>
+      </table>
+      <h3 class="mt-5 text-sm font-bold text-navy-800">Licença das calculadoras da Receita Federal</h3>
+      <pre class="mt-2 overflow-x-auto whitespace-pre-wrap rounded bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">MIT License
+
+Copyright (c) 2026 Receita Federal do Brasil
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+    </section>
+  </main>
+
+  <footer class="border-t border-slate-200 bg-white">
+    <div class="mx-auto max-w-4xl px-6 py-4 text-xs text-slate-500">Conser Contabilidade · Rua Joaquim Gorgônio, 310, Centro, Caicó/RN · (84) 3417-2309</div>
+  </footer>
+  <script type="module" src="assets/js/licencas.js"></script>
+</body>
+</html>

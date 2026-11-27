@@ -278,6 +278,7 @@ export function htmlApresentacao(res, cliente, csts, cmp = null, projecao = '') 
   const r = rg ? relatorioRG(res, csts) : relatorioSN(res);
   const cli = cliente;
   const emitido = res.emitidoEm.toLocaleDateString('pt-BR');
+  const mostraCmp = cmp && cmp.venda > 0 && !cmp.incompleto && !cmp.porFora;
   return `
     <div class="nao-imprime mx-auto mb-3 flex max-w-[820px] flex-wrap items-center justify-end gap-2">
       <span class="mr-auto text-sm text-white/80">Prévia do relatório. Use "Salvar PDF" e escolha <b>Salvar como PDF</b> na impressora.</span>
@@ -312,7 +313,7 @@ export function htmlApresentacao(res, cliente, csts, cmp = null, projecao = '') 
 
       <section class="tabela-rolavel mt-6 quebra-evitar overflow-x-auto">${r.tabela}</section>
 
-      ${cmp && cmp.venda > 0 && !cmp.incompleto && !cmp.porFora ? `<section class="mt-6 quebra-evitar">${comparativoHTML(cmp, { cliente: true })}</section>` : ''}
+      ${mostraCmp ? `<section class="mt-6 quebra-evitar">${comparativoHTML(cmp, { cliente: true })}</section>` : ''}
 
       ${projecao ? `<section class="mt-6 quebra-evitar">${projecao}</section>` : ''}
 
@@ -336,8 +337,9 @@ export function htmlApresentacao(res, cliente, csts, cmp = null, projecao = '') 
       <footer class="mt-8 border-t border-slate-200 pt-4 text-[11px] leading-relaxed text-slate-500">
         <p>Estimativa feita com as calculadoras oficiais da Receita Federal para a Reforma Tributária do Consumo (LC 214/2025)
         ${rg ? `— calculadora do Regime Regular, versão ${CALCULADORAS.rg}` : `— calculadora do Simples Nacional, versão ${CALCULADORAS.sn}`}. Os valores dependem dos dados
-        informados e das regras vigentes na data da emissão. Este relatório não substitui a análise da Conser para decisões da sua empresa.
-        <span data-versao>Simulador v${VERSAO}.</span></p>
+        informados e das regras vigentes na data da emissão. É uma simulação: não é apuração, declaração nem guia de pagamento,
+        e não substitui a análise da Conser para decisões da sua empresa.${mostraCmp || projecao ? ' Os impostos de hoje vêm da nota fiscal ou são estimados pelo regime e pelas alíquotas informadas.' : ''}${projecao ? ' As alíquotas de 2029 em diante ainda não foram fixadas: a projeção usa uma referência estimada.' : ''}
+        Simulador independente, não oficial da Receita Federal. <span data-versao>Simulador v${VERSAO}.</span></p>
         <p class="mt-2 font-medium text-navy-800">Conser Contabilidade · Rua Joaquim Gorgônio, 310, Centro, Caicó/RN · (84) 3417-2309</p>
       </footer>
     </article>`;

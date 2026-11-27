@@ -1,7 +1,7 @@
 /** @type {import('tailwindcss').Config} */
 // Edição Conser Contabilidade: paleta da logo (azul-marinho do "CONSER" e cobre do símbolo "CS").
 module.exports = {
-  content: ['./index.html', './assets/js/**/*.js'],
+  content: ['./index.html', './licencas.html', './assets/js/**/*.js'],
   theme: {
     extend: {
       fontFamily: {

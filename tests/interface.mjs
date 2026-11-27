@@ -333,6 +333,7 @@ async function grupoRespostas() {
   await pagina.click('#btn-apresentar'); await espera(800);
   const rel = await texto('#apresentacao');
   registrar(G, 'relatório: cliente, totais e aviso legal', /Cliente Teste/.test(rel) && /Total R\$ 130,00/.test(rel) && /não substitui a análise/.test(rel), rel.slice(0, 200));
+  registrar(G, 'relatório: é simulação, não é guia nem produto oficial da Receita', /não é apuração, declaração nem guia de pagamento/.test(rel) && /não oficial da Receita Federal/.test(rel) && !/referência estimada/.test(rel), '');
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
@@ -481,7 +482,8 @@ async function grupoHttp() {
   registrar(G, 'versão nova chega sem cache velho (Cache-Control: no-cache)', h('cache-control') === 'no-cache' && cacheJs === 'no-cache', [h('cache-control'), cacheJs].join(' | '));
   const st = async (p, o) => (await fetch(BASE + p, o)).status;
   for (const p of ['/rg/api-docs', '/rg/swagger-ui.html', '/rg/swagger-ui/index.html', '/sn/api-docs', '/rg/v3/api-docs', '/rg/actuator', '/rg/calculadora/dados-abertos/../../api-docs',
-    '/rg/calculadora/dados-abertos/%2e%2e/%2e%2e/api-docs', '/.env', '/.git/config', '/rg/calculadora/pedagio']) {
+    '/rg/calculadora/dados-abertos/%2e%2e/%2e%2e/api-docs', '/.env', '/.git/config', '/rg/calculadora/pedagio',
+    '/package.json', '/package-lock.json', '/tailwind.config.js', '/src/tailwind.css', '/node_modules/tailwindcss/package.json']) {
     registrar(G, `fechado: ${p}`, [400, 404].includes(await st(p)), String(await st(p)));
   }
   // TRACE: o fetch do Node não envia; o nginx recusa (405) pela mesma regra dos outros métodos.
@@ -490,7 +492,7 @@ async function grupoHttp() {
     registrar(G, `método ${m} recusado`, s === 405, String(s));
   }
   registrar(G, 'GET numa rota de cálculo: 404', (await st('/rg/calculadora/observabilidade/regime-geral')) === 404, '');
-  registrar(G, 'rotas usadas pela tela continuam abertas', (await st('/rg/calculadora/dados-abertos/ufs')) === 200 && (await st('/sn/calculadora/simples-nacional/atividades?data=2027-01-15')) === 200 && (await st('/assets/data/produtos.json')) === 200, '');
+  registrar(G, 'rotas usadas pela tela continuam abertas', (await st('/rg/calculadora/dados-abertos/ufs')) === 200 && (await st('/sn/calculadora/simples-nacional/atividades?data=2027-01-15')) === 200 && (await st('/assets/data/produtos.json')) === 200 && (await st('/licencas.html')) === 200, '');
   const OBS = `${BASE}/rg/calculadora/observabilidade/regime-geral`;
   const post = (corpo) => fetch(OBS, { method: 'POST', headers: { 'content-type': 'application/json' }, body: corpo });
   const amp = await post(JSON.stringify({ itens: Array(900000).fill(null) }));
@@ -558,6 +560,17 @@ async function grupoLayout() {
   await espera(300);
   registrar(G, 'tela estreita (800 px): só o aviso "use no computador"', (await visivel('#aviso-desktop')) && !(await visivel('main')), '');
   await pagina.setViewport({ width: 1200, height: 900 });
+  await espera(300);
+  const rod = await texto('footer');
+  registrar(G, 'rodapé: estimativa, produto não oficial e link de licenças', /não substituem a análise do contador/.test(rod) && /não oficial da Receita Federal/.test(rod)
+    && (await pagina.$eval('#link-licencas', (e) => e.getAttribute('href'))) === 'licencas.html', rod);
+  await pagina.click('#link-licencas');
+  await pagina.waitForFunction(() => /\d/.test(document.querySelector('[data-calc="versao"]')?.textContent || ''), { timeout: 10000 }).catch(() => {});
+  const lic = await texto('body');
+  registrar(G, 'página de licenças: texto MIT da Receita e versões em uso', /Copyright \(c\) 2026 Receita Federal do Brasil/.test(lic) && /Permission is hereby granted/.test(lic)
+    && /versão \d+\.\d+\.\d+/.test(lic) && /Simulador v\d+\.\d+\.\d+/.test(lic) && /Não é um produto oficial/.test(lic), lic.slice(0, 200));
+  await pagina.goBack({ waitUntil: 'load' });
+  await pagina.waitForSelector('#itens article');
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
@@ -742,6 +755,7 @@ async function grupoComparativo() {
   const ap = await texto('#apresentacao');
   registrar(G, 'relatório do cliente traz o comparativo, sem as orientações para o contador',
     /Hoje × com a reforma/i.test(ap) && !/Mais opções do item/.test(ap) && !/escolha o regime/.test(ap), ap.slice(0, 120));
+  registrar(G, 'relatório com comparativo avisa que os impostos de hoje podem ser estimados', /impostos de hoje vêm da nota fiscal ou são estimados/.test(ap), '');
   await pagina.click('#btn-fechar-apresentacao');
   const csv = await pagina.evaluate(async () => {
     let conteudo = '';

@@ -235,7 +235,7 @@ cd ..
 node tests/interface.mjs
 ```
 
-São 214 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
+São 223 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
 `NAVEGADOR=...`):
 
 | Grupo | O que confere |
@@ -244,8 +244,8 @@ São 214 casos que abrem a tela num navegador de verdade (Edge ou Chrome instala
 | `requisicoes` | o JSON que a tela manda: numeração, CST, alíquotas padrão e do item, serviço sem tipo de documento, Seletivo, 2026 sem alíquotas, Simples em texto, descrição nunca enviada |
 | `respostas` | 32 cenários aleatórios: cada valor da tela (base, CBS, IBS, carga, totais) é igual ao devolvido pela calculadora, centavo a centavo; total parcial, recálculo e relatório |
 | `ataques` | XSS em todos os campos, no XML e no nome do arquivo; localStorage corrompido ou adulterado (9 variações); valores e alíquotas inválidos; XML malicioso; colagem de 1.500 linhas; Ctrl+Enter repetido; calculadora fora do ar, 502 em HTML, 429 e lista de produtos fora do ar |
-| `http` | cabeçalhos de segurança e de cache, rotas fechadas (Swagger, api-docs, actuator, traversal, arquivos ocultos), métodos recusados, amplificação, corpo de 8 MB, JSON aninhado, rajada de 700 cálculos (429) |
-| `layout` | desktop em 1280 e 1920 px: duas colunas sem rolagem lateral, painel fixo com Calcular e resultado, tabela cabendo no painel, aviso de resultado desatualizado (e o recado ao cliente sem disparar o aviso), aviso "use no computador" em 800 px |
+| `http` | cabeçalhos de segurança e de cache, rotas fechadas (Swagger, api-docs, actuator, traversal, arquivos ocultos, arquivos de build como `package.json`, `src/` e `node_modules/`), página de licenças aberta, métodos recusados, amplificação, corpo de 8 MB, JSON aninhado, rajada de 700 cálculos (429) |
+| `layout` | desktop em 1280 e 1920 px: duas colunas sem rolagem lateral, painel fixo com Calcular e resultado, tabela cabendo no painel, aviso de resultado desatualizado (e o recado ao cliente sem disparar o aviso), aviso "use no computador" em 800 px, rodapé com o aviso de estimativa e a página de licenças (texto MIT da Receita e versões) |
 | `comparativo` | contas do hoje × reforma (Presumido, Real, serviço com ISS, 2026 sem mudança, item fora da conta, impostos da nota, valores inválidos), painel, atualização sem novo cálculo, relatório sem orientações internas, planilha, XML preenchendo os impostos, estado antigo; Simples: DAS de hoje × com CBS/IBS, 2026, dados faltando, por fora, relatório |
 | `projecao` | IBS de cada ano e a divisão entre estado e município, 2026 igual a hoje, ICMS/ISS caindo até sumir em 2033, item recusado num ano, referência inválida, os 7 pedidos à calculadora com o IBS de 2033, total de 2033, barras em SVG (CSP), referência alterada, relatório, novo cálculo |
 | `compras` | créditos de hoje (Presumido, Real, indústria, valor informado), compras corrompidas, crédito de CBS/IBS só de fornecedor do regime regular, compra recusada, total a pagar, 2026; XML de compra regular e do Simples, pedido à calculadora, comparativo, Lucro Real, crédito informado, projeção, resultado desatualizado, Simples, exemplo |
@@ -257,7 +257,7 @@ Rode as duas baterias depois de qualquer mudança no front, no gateway ou no ngi
 ## Segurança
 
 - **nginx**: CSP (só scripts do próprio site), `nosniff`, sem iframe, `no-referrer`, versão oculta; só GET,
-  HEAD e POST; arquivos ocultos bloqueados; limite de 60 cálculos/s por IP (rajada de 400) com resposta 429;
+  HEAD e POST; arquivos ocultos e arquivos de build (`src/`, `node_modules/`, `package*.json`, `tailwind.config.js`) bloqueados; limite de 60 cálculos/s por IP (rajada de 400) com resposta 429;
   até 100 conexões por IP; tempo-limite para cabeçalho e corpo; site publicado só em `127.0.0.1`.
 - **Gateway**: só as rotas que a tela usa ficam abertas (o resto responde 404); limites de corpo (5 MiB) e de
   itens (10.000); tempo-limite de 60 s para a calculadora; não cai se a calculadora cair no meio de uma resposta;
@@ -267,6 +267,14 @@ Rode as duas baterias depois de qualquer mudança no front, no gateway ou no ngi
   o localStorage é validado campo a campo; XML com DOCTYPE/ENTITY é recusado antes de ser lido; limites de
   5 MB por arquivo, 100 arquivos e 1.000 itens por importação, e 1.000 linhas por colagem; um cálculo e uma
   importação por vez; 429/503 são repetidos com espera. Nenhum dado de cliente é guardado em servidor.
+
+## Licenças e avisos
+
+O simulador é um produto independente, **não oficial da Receita Federal**. As calculadoras da Receita são MIT
+(© 2026 Receita Federal do Brasil), e essa licença pede que o aviso de copyright acompanhe as cópias: ele está em
+[TERCEIROS.md](TERCEIROS.md), com os demais componentes, e na página `licencas.html`, ligada pelo rodapé da tela.
+O rodapé da tela, o relatório do cliente e essa página avisam que o resultado é uma estimativa, não é apuração
+nem guia de pagamento e não substitui a análise do contador.
 
 ## Observações de build
 
