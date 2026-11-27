@@ -209,7 +209,15 @@ export function planilhaCSV(res, cliente, cmp = null, projecao = null) {
       ['CBS', '', num(n.cbs)],
       ['IBS', '', num(n.ibs)],
       ['Imposto Seletivo', '', num(n.is)],
-      ['Total', num(cmp.totalHoje), num(cmp.totalAno)],
+      ...(cmp.creditos ? [
+        ['Sobre as vendas', num(cmp.debHoje), num(cmp.debAno)],
+        ['(−) Crédito de ICMS das compras', num(cmp.creditos.hoje.icms), num(cmp.creditos.noAno.icms)],
+        ['(−) Crédito de PIS/Cofins das compras', num(cmp.creditos.hoje.pisCofins), num(cmp.creditos.noAno.pisCofins)],
+        ['(−) Crédito de IPI das compras', num(cmp.creditos.hoje.ipi), num(cmp.creditos.noAno.ipi)],
+        ['(−) Crédito de CBS das compras', '', num(cmp.creditos.noAno.cbs)],
+        ['(−) Crédito de IBS das compras', '', num(cmp.creditos.noAno.ibs)],
+      ] : []),
+      [cmp.creditos ? 'Total a pagar' : 'Total', num(cmp.totalHoje), num(cmp.totalAno)],
       ['Diferença', '', num(cmp.diferenca)],
       [`Carga sobre a venda de ${num(cmp.venda)} (%)`, carga(cmp.totalHoje, cmp.venda), carga(cmp.totalAno, cmp.venda)],
       [cmp.teste ? `Em ${a} a CBS e o IBS são de teste e compensados com PIS/Cofins.` : 'PIS/Cofins deixam de existir e o IPI é zerado em 2027 (exceto Zona Franca de Manaus); ICMS e ISS continuam até 2028.'],
@@ -217,6 +225,7 @@ export function planilhaCSV(res, cliente, cmp = null, projecao = null) {
     if (projecao?.length) {
       linhas.push([], ['Projeção ano a ano (R$)'], ['Ano', 'PIS/Cofins/IPI', 'ICMS/ISS', 'CBS', 'IBS', 'Seletivo', 'Total', 'Diferença para hoje'],
         ...projecao.map((l) => [String(l.ano), num(l.pisCofinsIpi), num(l.icmsIss), num(l.cbs), num(l.ibs), num(l.is), num(l.total), num(l.dif)]));
+      if (projecao.some((l) => l.creditos)) linhas.push(['Créditos das compras já descontados do total', ...projecao.map((l) => `${l.ano}: ${num(l.creditos || 0)}`)]);
     }
   }
   return `﻿${[...cab, ...linhas].map(linha).join('\r\n')}\r\n`;

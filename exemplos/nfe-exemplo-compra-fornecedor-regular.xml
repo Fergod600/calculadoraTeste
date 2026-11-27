@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NOTA FICTÍCIA de COMPRA (entrada), só para demonstrar os créditos no simulador. Não tem validade fiscal. -->
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+ <NFe><infNFe Id="NFe24260100000000000272550010000005671000056789" versao="4.00">
+  <ide><cUF>24</cUF><natOp>VENDA</natOp><mod>55</mod><serie>1</serie><nNF>567</nNF><dhEmi>2026-01-10T08:00:00-03:00</dhEmi><tpNF>1</tpNF><cMunFG>2408102</cMunFG></ide>
+  <emit><CNPJ>00000000000272</CNPJ><xNome>ATACADO FORNECEDOR EXEMPLO LTDA</xNome><enderEmit><xLgr>AV EXEMPLO</xLgr><nro>100</nro><xBairro>INDUSTRIAL</xBairro><cMun>2408102</cMun><xMun>NATAL</xMun><UF>RN</UF></enderEmit><CRT>3</CRT></emit>
+  <dest><CNPJ>00000000000191</CNPJ><xNome>DISTRIBUIDORA EXEMPLO DO SERIDO LTDA</xNome></dest>
+  <det nItem="1"><prod><cProd>A1</cProd><xProd>ARROZ BRANCO TIPO 1 PCT 5KG</xProd><NCM>10063021</NCM><CFOP>5102</CFOP><uCom>FD</uCom><qCom>4.0000</qCom><vUnCom>15.00</vUnCom><vProd>60.00</vProd></prod>
+    <imposto><ICMS><ICMS00><orig>0</orig><CST>00</CST><vBC>60.00</vBC><pICMS>18.00</pICMS><vICMS>10.80</vICMS></ICMS00></ICMS><PIS><PISAliq><CST>01</CST><vPIS>0.99</vPIS></PISAliq></PIS><COFINS><COFINSAliq><CST>01</CST><vCOFINS>4.56</vCOFINS></COFINSAliq></COFINS></imposto></det>
+  <det nItem="2"><prod><cProd>A2</cProd><xProd>SABONETE 90G</xProd><NCM>34011190</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>10.0000</qCom><vUnCom>1.50</vUnCom><vProd>15.00</vProd></prod>
+    <imposto><ICMS><ICMS00><orig>0</orig><CST>00</CST><vICMS>2.70</vICMS></ICMS00></ICMS></imposto></det>
+  <det nItem="3"><prod><cProd>A3</cProd><xProd>NOTEBOOK 14 POL</xProd><NCM>84713012</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>1.0000</qCom><vUnCom>2200.00</vUnCom><vProd>2200.00</vProd></prod>
+    <imposto><ICMS><ICMS00><orig>0</orig><CST>00</CST><vICMS>396.00</vICMS></ICMS00></ICMS><IPI><cEnq>999</cEnq><IPITrib><CST>50</CST><vIPI>110.00</vIPI></IPITrib></IPI></imposto></det>
+  <total><ICMSTot><vNF>2385.00</vNF></ICMSTot></total>
+ </infNFe></NFe>
+</nfeProc>

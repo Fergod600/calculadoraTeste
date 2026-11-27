@@ -10,6 +10,7 @@
 // Os dois lados ficam sem créditos de compras (débitos da venda contra débitos da venda).
 import { resumoItemRG } from './mapeamento.js';
 import { valorBR } from './formato.js';
+import { creditosHoje } from './compras.js';
 
 /** PIS/Cofins de hoje, por regime de apuração. */
 export const REGIMES_HOJE = {
@@ -36,8 +37,9 @@ export const temHojeInformado = (it) => CAMPOS_HOJE.some((k) => String(it?.[k] ?
  * @param res      resultado do cálculo (interp, itensEnviados, indices, cab)
  * @param itensTela itens atuais da tela (os campos "hoje" podem ser ajustados depois de calcular)
  * @param cab      cabeçalho atual (hojeRegime, hojeICMS, hojeISS)
+ * @param compras  opcional: { tela: compras da tela, industria, calc: { porCompra: { índice → item da resposta } } }
  */
-export function compararRG(res, itensTela, cab) {
+export function compararRG(res, itensTela, cab, compras = null) {
   const ano = Number(String(res.cab?.data || '').slice(0, 4));
   const regime = REGIMES_HOJE[cab.hojeRegime] || null;
   const aliqICMS = pct(cab.hojeICMS);
@@ -79,16 +81,43 @@ export function compararRG(res, itensTela, cab) {
     itens.push({ indice: r.indice, venda: v, hoje: h, cbs, ibs, is, informado: temHojeInformado(it) });
   }
 
-  const totalHoje = hoje.pis + hoje.cofins + hoje.ipi + hoje.icms + hoje.iss;
+  const debHoje = hoje.pis + hoje.cofins + hoje.ipi + hoje.icms + hoje.iss;
   // No ano simulado: 2026 é igual a hoje (teste compensado); 2027-2028 troca PIS/Cofins/IPI por CBS/IBS/IS.
   const teste = ano <= 2026;
   const noAno = teste
     ? { pis: hoje.pis, cofins: hoje.cofins, ipi: hoje.ipi, icms: hoje.icms, iss: hoje.iss, cbs: 0, ibs: 0, is: 0 }
     : { pis: 0, cofins: 0, ipi: 0, icms: hoje.icms, iss: hoje.iss, cbs: novo.cbs, ibs: novo.ibs, is: novo.is };
-  const totalAno = Object.values(noAno).reduce((a, b) => a + b, 0);
+  const debAno = Object.values(noAno).reduce((a, b) => a + b, 0);
+
+  // Créditos das compras (opcional). Compra que a calculadora recusou fica fora dos dois lados.
+  let creditos = null;
+  if (compras?.tela?.length) {
+    const ch = { icms: 0, pisCofins: 0, ipi: 0 };
+    const cn = { cbs: 0, ibs: 0 };
+    let usadas = 0, simples = 0, fora = 0;
+    compras.tela.forEach((c, i) => {
+      const r = compras.calc?.porCompra?.[i];
+      if (!c.fornecedorSimples && !r?.tribCalc) { fora++; return; }
+      const h = creditosHoje(c, cab.hojeRegime, compras.industria);
+      ch.icms += h.icms; ch.pisCofins += h.pisCofins; ch.ipi += h.ipi;
+      usadas++;
+      if (c.fornecedorSimples) { simples++; return; } // CBS/IBS pago no DAS do fornecedor: a nota não informa
+      const t = resumoItemRG(r.tribCalc);
+      cn.cbs += Math.round(Number(t.vCBS || 0) * 100);
+      cn.ibs += Math.round(Number(t.vIBS || 0) * 100);
+    });
+    const noAnoCred = teste ? { icms: ch.icms, pisCofins: ch.pisCofins, ipi: ch.ipi, cbs: 0, ibs: 0 } : { icms: ch.icms, pisCofins: 0, ipi: 0, cbs: cn.cbs, ibs: cn.ibs };
+    creditos = {
+      usadas, simples, fora, hoje: ch, novo: cn, noAno: noAnoCred,
+      totalHoje: ch.icms + ch.pisCofins + ch.ipi,
+      totalAno: noAnoCred.icms + noAnoCred.pisCofins + noAnoCred.ipi + noAnoCred.cbs + noAnoCred.ibs,
+    };
+  }
+  const totalHoje = debHoje - (creditos?.totalHoje || 0);
+  const totalAno = debAno - (creditos?.totalAno || 0);
   return {
     ano, teste, regime: cab.hojeRegime || '', aliqICMS, aliqISS,
-    venda, base, hoje, totalHoje, noAno, totalAno, novo,
+    venda, base, hoje, debHoje, debAno, creditos, totalHoje, noAno, totalAno, novo,
     diferenca: totalAno - totalHoje,
     itens, exatos, estimados, semPisCofins, comIPI,
     semICMSISS: estimados > 0 && !aliqICMS && !aliqISS,

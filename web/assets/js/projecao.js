@@ -49,8 +49,24 @@ export async function calcularProjecao(res, cab, referencia, deps) {
     const r = await deps.chamar(deps.url, { method: 'POST', body: JSON.stringify(deps.payloadRG(cabAno, itensAno)) });
     if (!r.ok || !r.corpo || typeof r.corpo !== 'object') throw new Error(`a calculadora não respondeu para ${ano} (HTTP ${r.status})`);
     const interp = deps.interpretar(r.corpo, itensAno.length);
+    // Compras (créditos de CBS/IBS do ano), quando houver: mesmas alíquotas do ano.
+    let creditos = null;
+    const compras = res.compras?.enviadas || [];
+    if (compras.length) {
+      const comprasAno = compras.map((x) => ({ ...x, aliqIbsUf: ibs.uf, aliqIbsMun: ibs.mun }));
+      const rc = await deps.chamar(deps.url, { method: 'POST', body: JSON.stringify(deps.payloadRG({ ...cabAno, tpDoc: '' }, comprasAno)) });
+      if (!rc.ok || !rc.corpo || typeof rc.corpo !== 'object') throw new Error(`a calculadora não respondeu para as compras de ${ano} (HTTP ${rc.status})`);
+      const ic = deps.interpretar(rc.corpo, comprasAno.length);
+      creditos = { cbs: 0, ibs: 0, fora: 0 };
+      for (const x of ic.itens) {
+        if (!x.tribCalc) { creditos.fora++; continue; }
+        const t = deps.resumoItemRG(x.tribCalc);
+        creditos.cbs += Math.round(Number(t.vCBS || 0) * 100);
+        creditos.ibs += Math.round(Number(t.vIBS || 0) * 100);
+      }
+    }
     anos[ano] = {
-      ibs,
+      ibs, creditos,
       itens: interp.itens.map((x, i) => {
         const s = x.tribCalc ? deps.resumoItemRG(x.tribCalc) : {};
         const c = (v) => Math.round(Number(v || 0) * 100);
@@ -70,7 +86,7 @@ export function linhasProjecao(proj, cmp) {
   const hoje = cmp.totalHoje;
   return ANOS.map((ano) => {
     if (ano === 2026) {
-      return { ano, pisCofinsIpi: cmp.hoje.pis + cmp.hoje.cofins + cmp.hoje.ipi, icmsIss: cmp.hoje.icms + cmp.hoje.iss, cbs: 0, ibs: 0, is: 0, total: hoje, dif: 0, foraDaConta: 0, teste: true };
+      return { ano, pisCofinsIpi: cmp.hoje.pis + cmp.hoje.cofins + cmp.hoje.ipi, icmsIss: cmp.hoje.icms + cmp.hoje.iss, cbs: 0, ibs: 0, is: 0, creditos: cmp.creditos?.totalHoje || 0, total: hoje, dif: 0, foraDaConta: 0, teste: true };
     }
     const a = proj.anos[ano];
     let icmsIss = 0, cbs = 0, ibs = 0, is = 0, fora = 0;
@@ -80,8 +96,10 @@ export function linhasProjecao(proj, cmp) {
       icmsIss += Math.round((h.icms + h.iss) * RESTA_ICMS_ISS[ano]);
       cbs += it.cbs; ibs += it.ibs; is += it.is;
     }
-    const total = icmsIss + cbs + ibs + is;
-    return { ano, pisCofinsIpi: 0, icmsIss, cbs, ibs, is, total, dif: total - hoje, foraDaConta: fora, ibsAliq: a?.ibs };
+    // Créditos: o de ICMS das compras encolhe junto com o ICMS; os de CBS/IBS vêm da calculadora para o ano.
+    const creditos = Math.round((cmp.creditos?.hoje.icms || 0) * RESTA_ICMS_ISS[ano]) + (a?.creditos ? a.creditos.cbs + a.creditos.ibs : 0);
+    const total = icmsIss + cbs + ibs + is - creditos;
+    return { ano, pisCofinsIpi: 0, icmsIss, cbs, ibs, is, creditos, total, dif: total - hoje, foraDaConta: fora, ibsAliq: a?.ibs };
   });
 }
 
@@ -89,6 +107,7 @@ export function linhasProjecao(proj, cmp) {
 export function projecaoHTML(linhas, cmp, referencia, { cliente = false } = {}) {
   const maior = Math.max(cmp.totalHoje, ...linhas.map((l) => l.total), 1);
   const temIS = linhas.some((l) => l.is);
+  const temCred = linhas.some((l) => l.creditos);
   const fmtPct = (n) => n.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
   // Barras em SVG: a CSP do site não permite style="" inline; atributos do SVG são permitidos.
   const largura = (c) => Math.max(0.5, Math.round((c / maior) * 1000) / 10);
@@ -110,6 +129,7 @@ export function projecaoHTML(linhas, cmp, referencia, { cliente = false } = {}) 
       <td class="num">${l.cbs ? reais(l.cbs) : '—'}</td>
       <td class="num">${l.ibs ? reais(l.ibs) : '—'}</td>
       ${temIS ? `<td class="num">${l.is ? reais(l.is) : '—'}</td>` : ''}
+      ${temCred ? `<td class="num text-emerald-700">${l.creditos ? `−${reais(l.creditos)}` : '—'}</td>` : ''}
       <td class="num font-semibold">${reais(l.total)}</td>
       <td class="num ${l.dif > 0 ? 'text-red-700' : l.dif < 0 ? 'text-emerald-700' : ''}">${l.dif ? `${l.dif > 0 ? '+' : '−'}${reais(Math.abs(l.dif))}` : '—'}</td>
     </tr>`;
@@ -125,7 +145,7 @@ export function projecaoHTML(linhas, cmp, referencia, { cliente = false } = {}) 
       <div class="tabela-rolavel mt-3 overflow-x-auto">
         <table class="w-full text-xs">
           <thead><tr class="border-b-2 border-navy-800 uppercase tracking-wide text-navy-800">
-            <th>Ano</th><th class="num">PIS/Cofins/IPI</th><th class="num">ICMS/ISS</th><th class="num">CBS</th><th class="num">IBS</th>${temIS ? '<th class="num">Seletivo</th>' : ''}<th class="num">Total</th><th class="num">× hoje</th>
+            <th>Ano</th><th class="num">PIS/Cofins/IPI</th><th class="num">ICMS/ISS</th><th class="num">CBS</th><th class="num">IBS</th>${temIS ? '<th class="num">Seletivo</th>' : ''}${temCred ? '<th class="num">Créditos</th>' : ''}<th class="num">Total</th><th class="num">× hoje</th>
           </tr></thead>
           <tbody>${linhas.map(linhaTab).join('')}</tbody>
         </table>

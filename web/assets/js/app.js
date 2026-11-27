@@ -13,6 +13,7 @@ import { VERSAO, CALCULADORAS } from './versao.js';
 import * as Salvas from './simulacoes.js';
 import { compararRG, compararSN, REGIMES_HOJE } from './comparativo.js';
 import { calcularProjecao, linhasProjecao, projecaoHTML, IBS_REFERENCIA_PADRAO, referenciaValida } from './projecao.js';
+import { compraVazia, normalizarCompras, compraCalculavel, comprasParaApi, LIMITE_COMPRAS } from './compras.js';
 
 // ============================================================ estado
 const hoje = new Date().toISOString().slice(0, 10);
@@ -42,7 +43,7 @@ const itemVazio = () => ({
 const estadoInicial = () => ({
   modo: 'rg',
   cliente: { nome: '', cnpj: '', responsavel: '', obs: '' },
-  rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '', hojeISS: '', ibsReferencia: IBS_REFERENCIA_PADRAO }, itens: [itemVazio()] },
+  rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '', hojeISS: '', ibsReferencia: IBS_REFERENCIA_PADRAO, hojeIndustria: false }, itens: [itemVazio()], compras: [] },
   sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '' }, itens: [itemVazio()] },
 });
 
@@ -78,7 +79,7 @@ function normalizar(s) {
     simId: /^[a-z0-9-]{4,40}$/.test(String(s.simId)) ? String(s.simId) : '',
     modo: s.modo === 'sn' ? 'sn' : 'rg',
     cliente: campos(base.cliente, s.cliente, 120),
-    rg: { cab: campos(base.rg.cab, rg.cab, 20), itens: lista(rg.itens) },
+    rg: { cab: campos(base.rg.cab, rg.cab, 20), itens: lista(rg.itens), compras: normalizarCompras(rg.compras) },
     sn: { cab: campos(base.sn.cab, sn.cab, 20), itens: lista(sn.itens) },
   };
 }
@@ -91,7 +92,7 @@ function salvar() {
 
 // Resultado ao lado dos itens: se algo do cálculo mudar depois de calcular, avisa que o resultado é o anterior.
 const SO_COMPARATIVO = /^(hoje|valorVenda$|ibsReferencia$)/;
-const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens }, (k, v) => (SO_COMPARATIVO.test(k) ? undefined : v));
+const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens, compras: S.modo === 'rg' ? cur().compras : undefined }, (k, v) => (SO_COMPARATIVO.test(k) ? undefined : v));
 function avisoDesatualizado() {
   const el = document.getElementById('aviso-desatualizado');
   if (!el) return;
@@ -644,6 +645,7 @@ async function renderTudo() {
   renderAbas();
   await renderCabecalho();
   await renderItens();
+  renderCompras();
   renderResultado();
 }
 
@@ -958,6 +960,7 @@ async function calcularAgora(somenteIndices) {
     resultado = { modo: S.modo, interp, aviso: r.aviso, indices, porOriginal, soValidos: !!somenteIndices,
       itensEnviados: itens.map((x) => ({ ...x })), cab: { ...m.cab }, emitidoEm: new Date() };
     resultadoClassico = null;
+    if (rg) resultado.compras = await calcularCompras(m);
     if (!somenteIndices) marcarErrosApi(interp, indices);
     // Com todos os itens válidos no regime regular, a resposta clássica permite gerar o XML do grupo.
     if (rg && !interp.parcial) {
@@ -1106,8 +1109,133 @@ function renderResultado() {
 /** Comparativo hoje × reforma do último cálculo (regime regular), com os impostos de hoje que estão na tela. */
 function comparativoAtual() {
   if (!resultado || resultado.modo !== S.modo || !resultado.interp.validos) return null;
-  return S.modo === 'rg' ? compararRG(resultado, cur().itens, cur().cab) : compararSN(resultado, cur().cab, totaisSN(resultado.interp.bruto));
+  if (S.modo !== 'rg') return compararSN(resultado, cur().cab, totaisSN(resultado.interp.bruto));
+  const compras = cur().compras || [];
+  return compararRG(resultado, cur().itens, cur().cab, compras.length ? { tela: compras, industria: cur().cab.hojeIndustria === true, calc: resultado.compras } : null);
 }
+// ============================================================ compras do período (créditos)
+/** Manda as compras à calculadora oficial como a venda do fornecedor (crédito de CBS/IBS). */
+async function calcularCompras(m) {
+  const compras = m.compras || [];
+  const indices = compras.map((_, i) => i).filter((i) => !compras[i].fornecedorSimples && compraCalculavel(compras[i]));
+  if (!indices.length) return { indices: [], porCompra: {}, enviadas: [] };
+  const enviadas = comprasParaApi(indices.map((i) => compras[i]), m.cab);
+  try {
+    const r = await chamar(`${API.rg}/observabilidade/regime-geral`, { method: 'POST', body: JSON.stringify(payloadRG({ ...m.cab, tpDoc: '' }, enviadas)) });
+    if (!r.ok || !r.corpo || typeof r.corpo !== 'object') return { indices, porCompra: {}, enviadas, erro: `HTTP ${r.status}` };
+    const interp = interpretar(r.corpo, enviadas.length);
+    const porCompra = {};
+    interp.itens.forEach((x) => { porCompra[indices[x.indice]] = x; });
+    return { indices, porCompra, enviadas };
+  } catch (e) {
+    return { indices, porCompra: {}, enviadas, erro: e.message };
+  }
+}
+
+async function sugerirTratamentoCompra(i) {
+  const c = cur().compras[i];
+  if (!c) return;
+  c.ncm = String(c.ncm).replace(/\D/g, '').slice(0, 8);
+  const t = await tratamentosPara('produto', c.ncm, cur().cab.data).catch(() => null);
+  if (t?.opcoes?.[0]?.cClassTrib) c.cClassTrib = t.opcoes[0].cClassTrib;
+  salvar();
+  renderCompras();
+}
+
+const msgCompras = (html) => { const el = document.getElementById('msg-compras'); if (el) el.innerHTML = html; };
+
+function renderCompras() {
+  const sec = document.getElementById('secao-compras');
+  if (!sec) return;
+  if (S.modo !== 'rg') { sec.classList.add('hidden'); sec.innerHTML = ''; return; }
+  sec.classList.remove('hidden');
+  const compras = cur().compras || [];
+  const c = cur().cab;
+  const ck = (i, k, rotulo, v, attrs = '', col = '') => `<div class="${col}"><label class="rotulo" for="cp-${i}-${k}">${rotulo}</label><input id="cp-${i}-${k}" data-compra="${i}" data-ck="${k}" value="${esc(v)}" class="campo" ${attrs}></div>`;
+  const cartoes = compras.map((cp, i) => `
+    <article class="rounded border border-slate-200 p-3">
+      <div class="grid grid-cols-2 gap-2 md:grid-cols-6">
+        ${ck(i, 'descricao', `${i + 1}. Produto comprado`, cp.descricao, 'maxlength="80" placeholder="Ex.: Farinha de trigo (fornecedor)"', 'col-span-2 md:col-span-3')}
+        ${ck(i, 'ncm', 'NCM', cp.ncm, 'maxlength="10" inputmode="numeric" placeholder="8 dígitos"')}
+        ${ck(i, 'cClassTrib', 'Tratamento', cp.cClassTrib, 'maxlength="6" inputmode="numeric" list="dl-cclasstrib-todos"')}
+        ${ck(i, 'baseCalculo', 'Base CBS/IBS (R$)', cp.baseCalculo, 'inputmode="decimal" placeholder="0,00"')}
+        ${ck(i, 'hojeValorCompra', 'Valor da compra (R$)', cp.hojeValorCompra, 'inputmode="decimal" placeholder="= base"')}
+        ${ck(i, 'hojeCredICMS', 'Crédito ICMS hoje (R$)', cp.hojeCredICMS, 'inputmode="decimal" placeholder="0,00"')}
+        ${ck(i, 'hojeCredIPI', 'Crédito IPI hoje (R$)', cp.hojeCredIPI, 'inputmode="decimal" placeholder="0,00"')}
+        ${ck(i, 'hojeCredPisCofins', 'Crédito PIS/Cofins hoje (R$)', cp.hojeCredPisCofins, 'inputmode="decimal" placeholder="Lucro Real: 9,25%" title="Só no Lucro Real. Em branco: estimativa de 9,25% sobre a compra sem o ICMS. Compra com alíquota zero ou monofásica: 0"')}
+        <label class="col-span-2 flex items-end gap-2 pb-2 text-xs text-slate-600"><input type="checkbox" data-compra="${i}" data-ck="fornecedorSimples" ${cp.fornecedorSimples ? 'checked' : ''}> Fornecedor do Simples</label>
+        <div class="flex items-end justify-end pb-1"><button class="text-xs text-slate-500 underline hover:text-red-700" data-remover-compra="${i}">Remover</button></div>
+      </div>
+    </article>`).join('');
+  sec.innerHTML = `
+    <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+      <h2 class="font-semibold text-navy-800">Compras do período <span class="text-sm font-normal text-slate-500">(opcional, para os créditos)</span></h2>
+      <span class="flex flex-wrap gap-2">
+        <label class="btn-cobre cursor-pointer" title="NF-e de compra (entrada). Pode escolher vários arquivos">
+          Importar XML de compras
+          <input id="arq-compras" type="file" accept=".xml,text/xml,application/xml" multiple class="sr-only">
+        </label>
+        <button data-acao="add-compra" class="btn-sec">+ Adicionar compra</button>
+        ${compras.length ? '<button data-acao="limpar-compras" class="btn-sec">Remover todas</button>' : ''}
+      </span>
+    </div>
+    <p class="ajuda mb-2">Com as compras, o comparativo e a projeção descontam os créditos. Hoje: crédito de ICMS e, no Lucro Real, de PIS/Cofins (9,25%).
+      Com a reforma: crédito amplo de CBS e IBS, calculado pela calculadora oficial. Use as compras do mesmo período das vendas.</p>
+    <label class="mb-2 flex items-center gap-2 text-xs text-slate-600"><input id="cab-hojeIndustria" type="checkbox" ${c.hojeIndustria ? 'checked' : ''}> A empresa é indústria (aproveita o crédito de IPI hoje)</label>
+    <p id="msg-compras" class="mb-2 space-y-0.5 text-sm"></p>
+    <div class="space-y-2">${cartoes || '<p class="text-sm text-slate-500">Nenhuma compra informada.</p>'}</div>`;
+}
+
+let importandoCompras = false;
+async function importarCompras(arquivos) {
+  if (importandoCompras) return;
+  importandoCompras = true;
+  try {
+    const lista = [...arquivos].filter((f) => /\.xml$/i.test(f.name) || f.type.includes('xml')).slice(0, LIMITES.arquivos);
+    if (!lista.length) { msgCompras('<span class="text-red-700">Escolha arquivos .xml de NF-e de compra.</span>'); return; }
+    const falhas = [];
+    const dets = [];
+    for (const f of lista) {
+      const nome = esc(resumir(f.name, 60));
+      if (f.size > LIMITES.bytesPorArquivo) { falhas.push(`${nome}: arquivo grande demais`); continue; }
+      try {
+        const nota = lerNFe(await f.text());
+        for (const d of nota.itens) dets.push({ d, simples: nota.crt === '1' || nota.crt === '2' });
+      } catch (e) { falhas.push(`${nome}: ${esc(e.message)}`); }
+    }
+    const espaco = LIMITE_COMPRAS - cur().compras.length;
+    if (dets.length > espaco) falhas.push(`${dets.length - espaco} item(ns) além do limite de ${LIMITE_COMPRAS} compras`);
+    const usar = dets.slice(0, Math.max(0, espaco)).filter(({ d }) => /^\d{8}$/.test(d.ncm));
+    msgCompras(`Calculando a base de ${usar.length} compra(s) pela calculadora oficial…`);
+    const a = ano();
+    const novas = await emLotes(usar, 6, async ({ d, simples }) => {
+      const cp = {
+        ...compraVazia(), descricao: resumir(d.xProd, 80), ncm: d.ncm, fornecedorSimples: simples,
+        hojeValorCompra: valorTela(receitaSimples(d)),
+        hojeCredICMS: valorTela(simples ? d.vCredICMSSN : d.vICMS),
+        hojeCredIPI: valorTela(d.vIPI),
+      };
+      if (/^\d{6}$/.test(d.cClassTrib)) cp.cClassTrib = d.cClassTrib;
+      else {
+        const t = await tratamentosPara('produto', d.ncm, cur().cab.data).catch(() => null);
+        cp.cClassTrib = t?.opcoes?.[0]?.cClassTrib || '000001';
+      }
+      try { cp.baseCalculo = valorTela((await baseOficial(d, a)).base); } catch { cp.baseCalculo = valorTela(receitaSimples(d)); }
+      return cp;
+    });
+    cur().compras.push(...novas);
+    salvar();
+    renderCompras();
+    const simples = novas.filter((x) => x.fornecedorSimples).length;
+    msgCompras(`<span class="text-emerald-800">Importei <b>${novas.length}</b> compra(s). Calcule de novo para ver os créditos.</span>
+      ${simples ? `<span class="block text-amber-800">${simples} de fornecedor do Simples: entra o crédito de ICMS permitido, mas o crédito de CBS/IBS (pago no DAS dele) fica fora da conta.</span>` : ''}
+      ${dets.length > usar.length + Math.max(0, dets.length - espaco) ? '<span class="block text-amber-800">Itens sem NCM foram ignorados.</span>' : ''}
+      ${falhas.length ? `<span class="block text-red-700">Não li: ${falhas.join('; ')}</span>` : ''}`);
+  } finally {
+    importandoCompras = false;
+  }
+}
+
 function renderComparativo() {
   const el = document.getElementById('comparativo');
   if (el) el.innerHTML = comparativoHTML(comparativoAtual()) || '<p class="text-sm text-slate-500">Sem valor de venda para comparar.</p>';
@@ -1222,6 +1350,11 @@ document.addEventListener('input', (ev) => {
     timerBusca = setTimeout(() => mostrarSugestoes(i, t.value), 180);
     return;
   }
+  if (t.dataset.compra !== undefined && t.type !== 'checkbox') {
+    const c = cur().compras[Number(t.dataset.compra)];
+    if (c) { c[t.dataset.ck] = t.value; salvar(); if (/^hoje/.test(t.dataset.ck)) renderComparativo(); }
+    return;
+  }
   if (t.dataset.k !== undefined && t.type !== 'radio') {
     cur().itens[Number(t.dataset.i)][t.dataset.k] = t.value;
     delete errosLocais[`${t.dataset.i}:${t.dataset.k}`];
@@ -1235,6 +1368,10 @@ document.addEventListener('change', (ev) => {
   const t = ev.target;
   if (t.id === 'arq-xml') { importarXmls(t.files).finally(() => { t.value = ''; }); return; }
   if (t.id === 'arq-simulacao') { abrirArquivos(t.files).finally(() => { t.value = ''; }); return; }
+  if (t.id === 'arq-compras') { importarCompras(t.files).finally(() => { t.value = ''; }); return; }
+  if (t.id === 'cab-hojeIndustria') { cur().cab.hojeIndustria = t.checked; salvar(); renderComparativo(); return; }
+  if (t.dataset.compra !== undefined && t.type === 'checkbox') { const c = cur().compras[Number(t.dataset.compra)]; if (c) { c[t.dataset.ck] = t.checked; salvar(); } return; }
+  if (t.dataset.compra !== undefined && t.dataset.ck === 'ncm' && /^\d{8}$/.test(t.value.replace(/\D/g, ''))) { sugerirTratamentoCompra(Number(t.dataset.compra)); return; }
   if (t.dataset.ano !== undefined) {
     const y = Number(t.value);
     cur().cab.data = y === Number(hoje.slice(0, 4)) ? hoje : `${y}-01-15`;
@@ -1287,6 +1424,9 @@ document.addEventListener('click', (ev) => {
   if (t.dataset.acao === 'xml') { baixarXml(); return; }
   if (t.dataset.acao === 'planilha') { baixarPlanilha(); return; }
   if (t.dataset.acao === 'projecao') { rodarProjecao(); return; }
+  if (t.dataset.acao === 'add-compra') { if (cur().compras.length < LIMITE_COMPRAS) { cur().compras.push(compraVazia()); salvar(); renderCompras(); } return; }
+  if (t.dataset.removerCompra !== undefined) { cur().compras.splice(Number(t.dataset.removerCompra), 1); salvar(); renderCompras(); return; }
+  if (t.dataset.acao === 'limpar-compras') { if (confirm('Remover todas as compras desta simulação?')) { cur().compras = []; salvar(); renderCompras(); } return; }
   if (t.dataset.simAbrir) { abrirSalva(t.dataset.simAbrir); return; }
   if (t.dataset.simArquivo) { baixarSalva(t.dataset.simArquivo); return; }
   if (t.dataset.simExcluir) { excluirSalva(t.dataset.simExcluir); return; }
@@ -1299,7 +1439,7 @@ document.addEventListener('click', (ev) => {
       if (!podeTrocar()) break;
       S.simId = ''; assinaturaSalva = null;
       const ex = EXEMPLOS[S.modo]();
-      S[S.modo] = { cab: { ...estadoInicial()[S.modo].cab, ...ex.cab }, itens: ex.itens.map((x) => ({ ...itemVazio(), ...x })) };
+      S[S.modo] = { cab: { ...estadoInicial()[S.modo].cab, ...ex.cab }, itens: ex.itens.map((x) => ({ ...itemVazio(), ...x })), ...(S.modo === 'rg' ? { compras: [] } : {}) };
       S.cliente = { ...S.cliente, ...ex.cliente };
       resultado = null; errosLocais = {}; msgImport(''); salvar(); renderTudo();
       break;

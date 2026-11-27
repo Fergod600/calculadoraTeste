@@ -14,6 +14,7 @@
 //   layout       desktop: duas colunas, painel fixo, aviso de resultado desatualizado, aviso em tela estreita
 //   comparativo  hoje × reforma: contas (presumido, real, serviço, 2026, nota), painel, relatório, planilha, XML, Simples
 //   projecao     ano a ano 2026-2033: IBS por ano, ICMS/ISS caindo, pedidos à calculadora, quadro, relatório
+//   compras      créditos das compras: contas, XML de compra (regular e Simples), comparativo, Real, projeção
 //   salvas       simulações salvas (salvar, status, lista, busca, abrir, excluir, arquivo), planilha CSV, dados corrompidos
 import puppeteer from 'puppeteer-core';
 import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -24,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
-const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo,projecao').split(',');
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo,projecao,compras').split(',');
 const SEMENTE = Number(process.env.SEMENTE || 20261125);
 const NAVEGADOR = process.env.NAVEGADOR || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -863,9 +864,89 @@ async function grupoProjecao() {
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
+// ================================================================== 10. compras e créditos
+async function grupoCompras() {
+  const G = 'compras';
+  const EX = (n) => fileURLToPath(new URL(`../exemplos/${n}`, import.meta.url));
+  await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '1000' })]));
+
+  // ---- contas puras
+  const u = await pagina.evaluate(async () => {
+    const m = await import('/assets/js/compras.js');
+    const { compararRG } = await import('/assets/js/comparativo.js');
+    const c = { ...m.compraVazia(), ncm: '84713012', baseCalculo: '1000', hojeValorCompra: '1200', hojeCredICMS: '200', hojeCredIPI: '50' };
+    const trib = (bc, cbs, ibs) => ({ IBSCBS: { vBC: bc, gCBS: { vCBS: cbs }, vIBS: ibs } });
+    const res = (data) => ({ cab: { data }, indices: [0], itensEnviados: [{ ncm: '84713012', baseCalculo: '2000' }], interp: { itens: [{ indice: 0, estado: 'CALCULO_SIMULADO', tribCalc: trib('2000.00', '176.00', '2.00') }] } });
+    const tela = [c, { ...c, fornecedorSimples: true, hojeCredICMS: '1' }, { ...c, ncm: '' }];
+    const calc = { porCompra: { 0: { tribCalc: trib('1000.00', '88.00', '1.00') } } };
+    const cab = { hojeRegime: 'presumido', hojeICMS: '18', hojeISS: '' };
+    return {
+      presumido: m.creditosHoje(c, 'presumido', false),
+      real: m.creditosHoje(c, 'real', true),
+      realInformado: m.creditosHoje({ ...c, hojeCredPisCofins: '0' }, 'real', false),
+      lixo: m.normalizarCompras([null, 'x', { descricao: '<b>'.repeat(100), extra: 1, fornecedorSimples: 'sim' }]),
+      cmp: compararRG(res('2027-03-10'), null, cab, { tela, industria: false, calc }),
+      cmp2026: compararRG(res('2026-12-10'), null, cab, { tela, industria: false, calc }),
+    };
+  });
+  registrar(G, 'créditos de hoje: Presumido só ICMS; Real 9,25% sobre a compra sem ICMS; IPI só da indústria; valor informado prevalece',
+    u.presumido.icms === 20000 && u.presumido.pisCofins === 0 && u.presumido.ipi === 0 && u.real.pisCofins === 9250 && u.real.ipi === 5000 && u.realInformado.pisCofins === 0, JSON.stringify([u.presumido, u.real, u.realInformado]));
+  registrar(G, 'compras do armazenamento: lixo descartado, só campos conhecidos, texto limitado',
+    u.lixo.length === 1 && !('extra' in u.lixo[0]) && u.lixo[0].descricao.length === 120 && u.lixo[0].fornecedorSimples === false, JSON.stringify(u.lixo[0]).slice(0, 120));
+  const cr = u.cmp.creditos;
+  registrar(G, 'reforma: crédito de CBS/IBS da calculadora; fornecedor do Simples só com ICMS; compra recusada fora dos dois lados',
+    cr.usadas === 2 && cr.simples === 1 && cr.fora === 1 && cr.hoje.icms === 20100 && cr.noAno.cbs === 8800 && cr.noAno.ibs === 100 && cr.noAno.icms === 20100, JSON.stringify(cr));
+  registrar(G, 'total a pagar = vendas − créditos, nos dois lados',
+    u.cmp.totalHoje === u.cmp.debHoje - 20100 && u.cmp.totalAno === u.cmp.debAno - (20100 + 8800 + 100), JSON.stringify({ th: u.cmp.totalHoje, ta: u.cmp.totalAno }));
+  registrar(G, '2026: créditos iguais aos de hoje (ano de teste)', u.cmp2026.diferenca === 0 && u.cmp2026.creditos.noAno.cbs === 0, String(u.cmp2026.diferenca));
+
+  // ---- na tela: nota de venda + notas de compra
+  await abrirCom(undefined);
+  await (await pagina.$('#arq-xml')).uploadFile(EX('nfe-exemplo-distribuidora-regime-regular.xml'));
+  await pagina.waitForFunction(() => /Importei/.test(document.querySelector('#msg-import').innerText), { timeout: 60000 });
+  await pagina.type('[data-i="1"][data-k="aliqIS"]', '10');
+  await (await pagina.$('#arq-compras')).uploadFile(EX('nfe-exemplo-compra-fornecedor-regular.xml'), EX('nfe-exemplo-compra-fornecedor-simples.xml'));
+  await pagina.waitForFunction(() => /Importei/.test(document.querySelector('#msg-compras')?.innerText || ''), { timeout: 60000 });
+  const compras = await pagina.evaluate(() => JSON.parse(localStorage.getItem('conser-simulador-rtc')).rg.compras);
+  const nb = compras.find((x) => x.ncm === '84713012');
+  registrar(G, 'XML de compra: base pela calculadora, ICMS e IPI da nota, tratamento sugerido e fornecedor do Simples marcado',
+    compras.length === 4 && nb?.baseCalculo === '1.694,00' && nb.hojeCredICMS === '396,00' && nb.hojeCredIPI === '110,00' && compras.find((x) => x.ncm === '10063021')?.cClassTrib === '200003'
+      && compras.filter((x) => x.fornecedorSimples).length === 1 && compras.find((x) => x.fornecedorSimples).hojeCredICMS === '0,50', JSON.stringify(compras.map((x) => [x.ncm, x.baseCalculo, x.hojeCredICMS, x.fornecedorSimples])));
+  const antes = pedidos.length;
+  await calcularNaTela();
+  const reqCompras = obs(pedidos.slice(antes)).find((r) => r.corpo.itens.length === 3 && !('tpDoc' in r.corpo));
+  registrar(G, 'as 3 compras de fornecedor do regime regular vão à calculadora (sem tipo de documento)', !!reqCompras, JSON.stringify(obs(pedidos.slice(antes)).map((r) => r.corpo.itens.length)));
+  const c1 = await texto('#comparativo');
+  registrar(G, 'comparativo com créditos (Presumido): ICMS R$ 410,00, CBS R$ 149,50 e total a pagar',
+    /Crédito de ICMS das compras.*−R\$ 410,00/.test(c1) && /−R\$ 149,50/.test(c1) && /Total a pagar R\$ 327,95 R\$ 240,18/.test(c1) && !/Crédito de PIS\/Cofins/.test(c1), c1.slice(0, 300));
+  await pagina.select('#cab-hojeRegime', 'real');
+  await espera(200);
+  registrar(G, 'Lucro Real: entra o crédito de PIS/Cofins das compras (9,25%)', /Crédito de PIS\/Cofins das compras.*−R\$ 176,21/.test(await texto('#comparativo')), '');
+  await pagina.type('#cp-0-hojeCredPisCofins', '0');
+  await espera(200);
+  registrar(G, 'crédito de PIS/Cofins informado na compra (arroz, alíquota zero) muda o total sem novo cálculo',
+    /−R\$ 171,66/.test(await texto('#comparativo')) && !(await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none')), '');
+  await pagina.click('[data-acao="projecao"]');
+  await pagina.waitForFunction(() => /ano a ano até 2033/i.test(document.querySelector('#projecao-corpo').innerText), { timeout: 90000 });
+  const pj = await texto('#projecao-corpo');
+  registrar(G, 'projeção desconta os créditos em cada ano', /CRÉDITOS/i.test(pj) && /−R\$ 561,20/.test(pj), pj.slice(0, 200));
+  await pagina.click('[data-remover-compra="0"]');
+  await espera(200);
+  registrar(G, 'mudar as compras deixa o resultado desatualizado', await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none'), '');
+  await pagina.click('button[data-modo="sn"]');
+  await espera(400);
+  registrar(G, 'no Simples a seção de compras some', await pagina.$eval('#secao-compras', (e) => e.classList.contains('hidden')), '');
+  await pagina.click('button[data-modo="rg"]');
+  await espera(400);
+  await pagina.click('#btn-exemplo');
+  await espera(500);
+  registrar(G, 'exemplo pronto continua funcionando (compras zeradas)', /Nenhuma compra informada/.test(await texto('#secao-compras')), '');
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
 // ------------------------------------------------------------------ execução
 const inicio = Date.now();
-const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao };
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao, compras: grupoCompras };
 for (const g of GRUPOS) {
   if (!mapa[g]) continue;
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }

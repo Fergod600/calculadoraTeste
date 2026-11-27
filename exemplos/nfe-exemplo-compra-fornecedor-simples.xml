@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NOTA FICTÍCIA de COMPRA de fornecedor do Simples Nacional, só para demonstrar os créditos. Não tem validade fiscal. -->
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+ <NFe><infNFe Id="NFe24260100000000000353550010000000891000008901" versao="4.00">
+  <ide><cUF>24</cUF><natOp>VENDA</natOp><mod>55</mod><serie>1</serie><nNF>89</nNF><dhEmi>2026-01-12T10:00:00-03:00</dhEmi><tpNF>1</tpNF><cMunFG>2402006</cMunFG></ide>
+  <emit><CNPJ>00000000000353</CNPJ><xNome>FABRICA DE SABAO EXEMPLO ME</xNome><enderEmit><xLgr>RUA EXEMPLO</xLgr><nro>5</nro><xBairro>CENTRO</xBairro><cMun>2402006</cMun><xMun>CAICO</xMun><UF>RN</UF></enderEmit><CRT>1</CRT></emit>
+  <dest><CNPJ>00000000000191</CNPJ><xNome>DISTRIBUIDORA EXEMPLO DO SERIDO LTDA</xNome></dest>
+  <det nItem="1"><prod><cProd>S1</cProd><xProd>SABAO EM BARRA 200G</xProd><NCM>34011190</NCM><CFOP>5101</CFOP><uCom>UN</uCom><qCom>20.0000</qCom><vUnCom>2.00</vUnCom><vProd>40.00</vProd></prod>
+    <imposto><ICMS><ICMSSN101><orig>0</orig><CSOSN>101</CSOSN><pCredSN>1.25</pCredSN><vCredICMSSN>0.50</vCredICMSSN></ICMSSN101></ICMS></imposto></det>
+  <total><ICMSTot><vNF>40.00</vNF></ICMSTot></total>
+ </infNFe></NFe>
+</nfeProc>

@@ -10,6 +10,19 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.6.0] - 2026-11-27
+
+### Adicionado
+- **Compras do período (créditos)** no Lucro Presumido e no Lucro Real: importar NF-e de compra ou digitar.
+  - O comparativo e a projeção passam a mostrar o total a pagar, vendas menos créditos.
+  - Créditos de hoje: ICMS das compras (no fornecedor do Simples, o `vCredICMSSN`), PIS/Cofins de 9,25% no Lucro Real
+    (com valor por compra para alíquota zero ou monofásico) e IPI para a indústria.
+  - Créditos com a reforma: CBS e IBS das compras pela calculadora oficial. O crédito de ICMS continua enquanto o ICMS existir.
+  - Compra de fornecedor do Simples fica sem crédito de CBS/IBS na conta, e o painel avisa.
+- A leitura de NF-e passa a trazer o `vCredICMSSN`.
+- Duas notas fictícias de compra em `exemplos/`.
+- Grupo `compras` na bateria da interface (15 casos; 214 no total).
+
 ## [0.5.0] - 2026-11-26
 
 ### Adicionado

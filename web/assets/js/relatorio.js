@@ -222,6 +222,17 @@ export function comparativoHTML(cmp, { cliente = false } = {}) {
     cmp.teste ? '' : linha('IBS (estado e município)', val(0, false), val(n.ibs)),
     !cmp.teste && n.is ? linha('Imposto Seletivo', val(0, false), val(n.is)) : '',
   ].join('');
+  // Créditos das compras: subtotal das vendas, os créditos (negativos) e o total a pagar.
+  const cr = cmp.creditos;
+  const menos = (c) => (c ? `<span class="text-emerald-700">−${reais(c)}</span>` : '<span class="text-slate-400">—</span>');
+  const linhasCredito = cr ? [
+    `<tr class="border-b border-slate-300 bg-slate-50 font-medium"><td>Sobre as vendas</td><td class="num">${reais(cmp.debHoje)}</td><td class="num">${reais(cmp.debAno)}</td></tr>`,
+    cr.hoje.icms ? linha('Crédito de ICMS das compras', menos(cr.hoje.icms), menos(cr.noAno.icms), cmp.teste ? '' : 'continua enquanto o ICMS existir') : '',
+    cr.hoje.pisCofins ? linha('Crédito de PIS/Cofins das compras', menos(cr.hoje.pisCofins), menos(cr.noAno.pisCofins), cmp.teste ? '' : 'acaba com o PIS e a Cofins') : '',
+    cr.hoje.ipi ? linha('Crédito de IPI das compras', menos(cr.hoje.ipi), menos(cr.noAno.ipi)) : '',
+    cmp.teste ? '' : linha('Crédito de CBS das compras', menos(0), menos(cr.noAno.cbs), 'crédito amplo de tudo que a empresa compra para a atividade'),
+    cmp.teste ? '' : linha('Crédito de IBS das compras', menos(0), menos(cr.noAno.ibs)),
+  ].join('') : '';
   const dif = cmp.diferenca;
   const manchete = cmp.teste
     ? `Em ${a}, a conta da empresa <b>não muda</b>: a CBS (0,9%) e o IBS (0,1%) são de teste e compensados com PIS e Cofins.`
@@ -240,6 +251,7 @@ export function comparativoHTML(cmp, { cliente = false } = {}) {
   const avisos = cliente ? [] : [
     cmp.estimados && cmp.semPisCofins ? 'PIS/Cofins de hoje não informado: escolha o regime em "Impostos de hoje" para comparar.' : '',
     cmp.semICMSISS ? 'ICMS e ISS de hoje não informados. A diferença não muda (eles continuam iguais até 2028), mas a carga total aparece menor que a real.' : '',
+    !cr ? 'Sem compras informadas: o quadro mostra só os tributos sobre as vendas. Informe as compras do período para descontar os créditos.' : '',
     cmp.estimados ? 'Itens com benefício hoje (cesta básica com PIS/Cofins zero, monofásico, substituição tributária) ficam exatos importando a nota ou informando os impostos em "Mais opções do item".' : '',
   ].filter(Boolean);
   return `
@@ -250,13 +262,13 @@ export function comparativoHTML(cmp, { cliente = false } = {}) {
         <thead><tr class="border-b-2 border-navy-800 text-xs uppercase tracking-wide text-navy-800">
           <th>Tributo</th><th class="num">Hoje</th><th class="num">Em ${a}</th>
         </tr></thead>
-        <tbody>${linhas}</tbody>
+        <tbody>${linhas}${linhasCredito}</tbody>
         <tfoot>
-          <tr class="font-semibold text-navy-800"><td>Total</td><td class="num">${reais(cmp.totalHoje)}</td><td class="num">${reais(cmp.totalAno)}</td></tr>
+          <tr class="font-semibold text-navy-800"><td>${cr ? 'Total a pagar' : 'Total'}</td><td class="num">${reais(cmp.totalHoje)}</td><td class="num">${reais(cmp.totalAno)}</td></tr>
           <tr class="text-slate-600"><td>Carga sobre a venda de ${reais(cmp.venda)}</td><td class="num">${porcento(cmp.totalHoje, cmp.venda)}</td><td class="num">${porcento(cmp.totalAno, cmp.venda)}</td></tr>
         </tfoot>
       </table>
-      <p class="mt-2 text-[11px] leading-snug text-slate-500">${cmp.base && cmp.base !== cmp.venda ? `O valor da venda (${reais(cmp.venda)}) inclui impostos que não entram na base da CBS/IBS (${reais(cmp.base)}), como ICMS e IPI. ` : ''}Impostos de hoje: ${origem.join('; ')}. Os dois lados não descontam créditos de compras.</p>
+      <p class="mt-2 text-[11px] leading-snug text-slate-500">${cmp.base && cmp.base !== cmp.venda ? `O valor da venda (${reais(cmp.venda)}) inclui impostos que não entram na base da CBS/IBS (${reais(cmp.base)}), como ICMS e IPI. ` : ''}Impostos de hoje: ${origem.join('; ')}. ${cr ? `Créditos de ${cr.usadas} ${cr.usadas === 1 ? 'compra' : 'compras'}${cr.simples ? ` (${cr.simples} de fornecedor do Simples, sem crédito de CBS/IBS na conta)` : ''}${cr.fora ? `; ${cr.fora} fora da conta` : ''}.` : 'Os dois lados não descontam créditos de compras.'}</p>
       ${avisos.length ? `<ul class="mt-2 list-disc space-y-0.5 pl-5 text-xs text-amber-800">${avisos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     </div>`;
 }

@@ -67,6 +67,20 @@ O mesmo quadro vai para o relatório do cliente e para a planilha.
   - **2026:** não muda.
   - **Ainda fora do comparativo:** quem recolhe CBS/IBS por fora do Simples. Sem os dois percentuais, o painel pede os dados.
 
+**Compras do período (créditos)** (Lucro Presumido e Lucro Real). Na seção "Compras do período", logo abaixo dos
+itens vendidos, você importa as NF-e de compra (**Importar XML de compras**) ou digita as compras. Com elas, o comparativo e a
+projeção mostram o total **a pagar**: vendas menos créditos.
+- **Hoje:**
+  - **ICMS das compras:** o destacado na nota; do fornecedor do Simples, o `vCredICMSSN`.
+  - **PIS/Cofins:** só no Lucro Real, 9,25% sobre a compra sem o ICMS. Pode ser informado por compra: alíquota zero ou monofásico dão 0.
+  - **IPI:** só se a empresa for indústria.
+- **Com a reforma:**
+  - **CBS e IBS:** crédito amplo das compras, calculado pela calculadora oficial como a venda do fornecedor, com a mesma data e as mesmas alíquotas.
+  - **ICMS:** o crédito continua enquanto o ICMS existir e encolhe com ele na projeção.
+  - **Fornecedor do Simples:** o crédito de CBS/IBS que ele paga no DAS não vem na nota e fica fora da conta (avisado).
+- **Base da compra:** como na venda, sai da Receita (`/base-calculo`), e o tratamento é sugerido pela lista oficial.
+- **Exemplos:** `exemplos/nfe-exemplo-compra-fornecedor-regular.xml` e `exemplos/nfe-exemplo-compra-fornecedor-simples.xml`.
+
 **Projeção 2026 a 2033** (Lucro Presumido e Lucro Real). No painel, **Calcular projeção** manda à calculadora oficial
 a mesma venda para cada ano de 2027 a 2033, e a calculadora aplica as reduções de cada item.
 - **Alíquotas usadas:**
@@ -221,7 +235,7 @@ cd ..
 node tests/interface.mjs
 ```
 
-São 199 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
+São 214 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
 `NAVEGADOR=...`):
 
 | Grupo | O que confere |
@@ -234,6 +248,7 @@ São 199 casos que abrem a tela num navegador de verdade (Edge ou Chrome instala
 | `layout` | desktop em 1280 e 1920 px: duas colunas sem rolagem lateral, painel fixo com Calcular e resultado, tabela cabendo no painel, aviso de resultado desatualizado (e o recado ao cliente sem disparar o aviso), aviso "use no computador" em 800 px |
 | `comparativo` | contas do hoje × reforma (Presumido, Real, serviço com ISS, 2026 sem mudança, item fora da conta, impostos da nota, valores inválidos), painel, atualização sem novo cálculo, relatório sem orientações internas, planilha, XML preenchendo os impostos, estado antigo; Simples: DAS de hoje × com CBS/IBS, 2026, dados faltando, por fora, relatório |
 | `projecao` | IBS de cada ano e a divisão entre estado e município, 2026 igual a hoje, ICMS/ISS caindo até sumir em 2033, item recusado num ano, referência inválida, os 7 pedidos à calculadora com o IBS de 2033, total de 2033, barras em SVG (CSP), referência alterada, relatório, novo cálculo |
+| `compras` | créditos de hoje (Presumido, Real, indústria, valor informado), compras corrompidas, crédito de CBS/IBS só de fornecedor do regime regular, compra recusada, total a pagar, 2026; XML de compra regular e do Simples, pedido à calculadora, comparativo, Lucro Real, crédito informado, projeção, resultado desatualizado, Simples, exemplo |
 | `salvas` | salvar (Ctrl+S) com o resumo do cálculo, status nova/salva/alterada, lista com busca por nome e CNPJ e nome com HTML escapado, começar do zero e reabrir sem a alteração não salva, planilha CSV (BOM, separadores, coluna do Seletivo, fórmula neutralizada), excluir, importar arquivo, arquivo inválido ou malicioso, lista corrompida no navegador, limite de 300 |
 
 Variáveis: `GRUPOS=ataques,http`, `SEMENTE=7`, `VERBOSO=1`, `N_RG=50 N_SN=30` (quantidade de cenários aleatórios).
@@ -351,7 +366,7 @@ a cada atualização (e sempre que sair notícia sobre o tema), confira:
 | Alíquotas por item | "Mais opções" de cada item na tela | Regimes específicos e reduções |
 | Percentuais do Simples (pCBSSN/pIBSSN) e, no comparativo, a alíquota efetiva do DAS de hoje e a partilha de PIS + Cofins | Digitados pelo contador na tela | Dependem do anexo, da faixa e da partilha do Simples |
 | Alíquota de referência do IBS na projeção (padrão 17,7%, estimativa) e o ritmo da transição (IBS 10% a 40% de 2029 a 2032; ICMS/ISS 90% a 60%) | `IBS_REFERENCIA_PADRAO`, `PARTE_IBS` e `RESTA_ICMS_ISS` em `web/assets/js/projecao.js`; a referência também no painel | O Senado fixa a referência; a transição está na EC 132/2023 e na LC 214/2025 |
-| PIS/Cofins de hoje do comparativo (Presumido 0,65% + 3%; Real 1,65% + 7,6%) e ICMS/ISS digitados | `REGIMES_HOJE` em `web/assets/js/comparativo.js`; ICMS e ISS em "Impostos de hoje" | Mudança de lei antes de 2027, ou alíquota de ICMS/ISS do estado e do município |
+| PIS/Cofins de hoje do comparativo (Presumido 0,65% + 3%; Real 1,65% + 7,6%; crédito das compras no Real 9,25%) e ICMS/ISS digitados | `REGIMES_HOJE` em `web/assets/js/comparativo.js`; ICMS e ISS em "Impostos de hoje" | Mudança de lei antes de 2027, ou alíquota de ICMS/ISS do estado e do município |
 | 2026 (fase de teste: CBS 0,9% e IBS 0,1%) | Definidos pela própria calculadora | Previstos na LC 214/2025 |
 
 Se trocar o padrão da tela, anote em **Não lançado** e lance uma versão. O relatório do cliente mostra as
