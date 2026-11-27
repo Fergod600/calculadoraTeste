@@ -12,6 +12,7 @@
 //                cliques repetidos, calculadora fora do ar, limite de pedidos
 //   http         cabeçalhos de segurança, rotas fechadas, métodos, limites do gateway, limite de pedidos
 //   layout       desktop: duas colunas, painel fixo, aviso de resultado desatualizado, aviso em tela estreita
+//   foradas      Simples dentro × fora do DAS · projecaosn  projeção do Simples
 //   comparativo  hoje × reforma: contas (presumido, real, serviço, 2026, nota), painel, relatório, planilha, XML, Simples
 //   projecao     ano a ano 2026-2033: IBS por ano, ICMS/ISS caindo, pedidos à calculadora, quadro, relatório
 //   compras      créditos das compras: contas, XML de compra (regular e Simples), comparativo, Real, projeção
@@ -25,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
-const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo,projecao,compras,foradas').split(',');
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo,projecao,compras,foradas,projecaosn').split(',');
 const SEMENTE = Number(process.env.SEMENTE || 20261125);
 const NAVEGADOR = process.env.NAVEGADOR || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -760,10 +761,13 @@ async function grupoComparativo() {
   const csv = await pagina.evaluate(async () => {
     let conteudo = '';
     const original = URL.createObjectURL;
+    const clique = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {}; // não navega para o blob falso
     URL.createObjectURL = (b) => { b.text().then((t) => { conteudo = t; }); return 'blob:teste'; };
     document.querySelector('[data-acao="planilha"]').click();
     await new Promise((r) => setTimeout(r, 300));
     URL.createObjectURL = original;
+    HTMLAnchorElement.prototype.click = clique;
     return conteudo;
   });
   registrar(G, 'planilha traz o bloco hoje × reforma', /Hoje × com a reforma \(2027\)/.test(csv) && /^Diferença;;/m.test(csv), csv.split('\r\n').slice(-12).join(' | '));
@@ -1043,10 +1047,13 @@ async function grupoForaDAS() {
   const csv = await pagina.evaluate(async () => {
     let conteudo = '';
     const original = URL.createObjectURL;
+    const clique = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {}; // não navega para o blob falso
     URL.createObjectURL = (b) => { b.text().then((t) => { conteudo = t; }); return 'blob:teste'; };
     document.querySelector('[data-acao="planilha"]').click();
     await new Promise((r) => setTimeout(r, 300));
     URL.createObjectURL = original;
+    HTMLAnchorElement.prototype.click = clique;
     return conteudo;
   });
   registrar(G, 'planilha traz o dentro × fora', /Dentro × fora do DAS \(2027\)/.test(csv) && /^Crédito para quem compra da empresa;/m.test(csv) && /^CBS \(por fora\);/m.test(csv), csv.split('\r\n').slice(-14).join(' | '));
@@ -1056,17 +1063,109 @@ async function grupoForaDAS() {
   interceptar = null;
   const cmpErro = await texto('#comparativo');
   registrar(G, 'Regime Regular fora do ar: o Simples calcula e o comparativo explica que faltou o lado por fora', /Não foi possível calcular a CBS e o IBS por fora/.test(cmpErro) && /Pronto!/.test(await texto('#resultado')), cmpErro.slice(0, 200));
-  // 2026: só o Simples
+  // 2026: a calculadora do Simples só calcula de 2027 em diante (recusa qualquer documento em 2026)
   await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100' }], { data: '2026-12-10', hojeDAS: '7,3', hojePartilhaPC: '15,5' }));
+  const anosSN = await pagina.$$eval('#cab-ano option', (o) => o.map((x) => x.value));
   const ps4 = obs(await calcularNaTela());
-  registrar(G, 'Simples 2026: sem pedido ao Regime Regular, sem quadro dentro × fora e sem seção de compras',
-    !ps4.some((p) => /regime-geral$/.test(p.url)) && !(await pagina.$('.dentro-fora')) && (await pagina.$eval('#secao-compras', (e) => e.classList.contains('hidden'))), '');
+  registrar(G, 'Simples em 2026: a tela avisa que o Simples calcula a partir de 2027 e não chama as calculadoras; seção de compras oculta',
+    !ps4.length && /a partir de 2027/.test(await texto('#cabecalho')) && (await pagina.$eval('#secao-compras', (e) => e.classList.contains('hidden'))), JSON.stringify(ps4.map((p) => p.url)));
+  registrar(G, 'Simples: o ano da venda oferece 2027 e 2028 (2026 só aparece se vier de uma simulação antiga)', JSON.stringify(anosSN) === '["2026","2027","2028"]' || JSON.stringify(anosSN) === '["2027","2028"]', JSON.stringify(anosSN));
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100' }], { municipio: '', aliqCbs: 'x' }));
+  const ps5 = obs(await calcularNaTela());
+  registrar(G, 'cidade ou alíquota "por fora" inválida: a tela pede para corrigir antes de calcular', !ps5.length && (await pagina.$('#cab-municipio.campo-erro, #cab-aliqCbs.campo-erro')) !== null, '');
+  await pagina.click('button[data-modo="rg"]'); await espera(300);
+  registrar(G, 'Lucro Presumido/Real continua com 2026 no ano da venda', (await pagina.$$eval('#cab-ano option', (o) => o.map((x) => x.value))).includes('2026'), '');
+  registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
+// ================================================================== 12. projeção do Simples (dentro × fora do DAS)
+async function grupoProjecaoSN() {
+  const G = 'projecaosn';
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100' }]));
+  const u = await pagina.evaluate(async () => {
+    const { linhasProjecaoSN, resultadoForaSN } = await import('/assets/js/projecao.js');
+    const cmp = { efetiva: 7.3, partilha: 15.5, partilhaICMSISS: 34, itens: [{ indice: 0, receita: 100000, cbs: 620, ibs: 0, reg: { cbs: 8800, ibs: 100 } }, { indice: 1, receita: 50000, cbs: 310, ibs: 0, reg: null }] };
+    const anos = {};
+    for (const a of [2027, 2028, 2029, 2030, 2031, 2032, 2033]) {
+      const ibs = { 2027: 100, 2028: 100, 2029: 1770, 2030: 3540, 2031: 5310, 2032: 7080, 2033: 17700 }[a];
+      anos[a] = { creditos: { cbs: 3000, ibs: 50 }, itens: [{ indice: 0, ok: a !== 2031, cbs: 8800, ibs }] };
+    }
+    const linhas = linhasProjecaoSN({ anos }, cmp);
+    const sn = { interp: { itens: [{ indice: 0, tribCalc: {} }, { indice: 1, tribCalc: null }] }, compras: { enviadas: [] },
+      fora: { enviados: [{ ncm: 'a' }, { ncm: 'b' }], cab: { data: '2027-03-10' }, porItem: { 0: { tribCalc: { x: 1 } }, 1: { tribCalc: { x: 2 } } } } };
+    const entrada = resultadoForaSN(sn);
+    return { linhas, entrada: { itens: entrada.interp.itens.map((x) => !!x.tribCalc), cab: entrada.cab.data, n: entrada.itensEnviados.length }, semFora: resultadoForaSN({ ...sn, fora: { erro: 'x' } }) };
+  });
+  const L = Object.fromEntries(u.linhas.map((l) => [l.ano, l]));
+  // DAS de R$ 1.000 a 7,3% = 7300; PIS/Cofins 15,5% = 1132; ICMS/ISS 34% = 2482; resto 3686
+  registrar(G, '2026: igual ao DAS de hoje, sem o lado por fora', L[2026].teste && L[2026].dentro.total === 7300 && L[2026].fora === null, JSON.stringify(L[2026]));
+  registrar(G, 'dentro do DAS: o total fica igual ao DAS com a CBS do DAS (o ICMS/ISS vira IBS aos poucos)',
+    [2027, 2029, 2030, 2032, 2033].every((a) => L[a].dentro.total === 6788) && L[2030].dentro.ibs === 2482 - Math.round(2482 * 0.8) && L[2033].dentro.ibs === 2482 && L[2033].dentro.das === 3686,
+    JSON.stringify([L[2027].dentro, L[2030].dentro, L[2033].dentro]));
+  registrar(G, 'por fora: DAS restante + CBS/IBS do regime regular do ano − créditos das compras',
+    L[2027].fora.total === 3686 + 2482 + 8800 + 100 - 3050 && L[2030].fora.total === 3686 + Math.round(2482 * 0.8) + 8800 + 3540 - 3050 && L[2033].fora.total === 3686 + 8800 + 17700 - 3050,
+    JSON.stringify([L[2027].fora, L[2030].fora, L[2033].fora]));
+  registrar(G, 'crédito ao comprador: CBS + IBS de cada caminho', L[2033].dentro.credComprador === 620 + 2482 && L[2033].fora.credComprador === 8800 + 17700, '');
+  registrar(G, 'item que o Regime Regular recusou na comparação fica fora; recusado num ano, fica fora daquele ano',
+    L[2027].receita === 100000 && L[2031].foraDaConta === 1 && L[2031].receita === 0, JSON.stringify({ r27: L[2027].receita, f31: L[2031].foraDaConta }));
+  registrar(G, 'entrada da projeção: só itens aceitos pelas duas calculadoras; sem o cálculo por fora, não projeta',
+    JSON.stringify(u.entrada.itens) === '[true,false]' && u.entrada.n === 2 && u.entrada.cab === '2027-03-10' && u.semFora === null, JSON.stringify(u.entrada));
+
+  // ---- na tela
+  const cab = { hojeDAS: '7,3', hojePartilhaPC: '15,5' };
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '1.890,00' }, { ncm: '63023100', baseCalculo: '780' }], cab));
+  await calcularNaTela();
+  registrar(G, 'sem a partilha de ICMS/ISS do DAS: o painel pede o dado', /parte de ICMS ou ISS/.test(await texto('#projecao-corpo')), await texto('#projecao-corpo'));
+  await pagina.type('#cab-hojePartilhaICMSISS', '34');
+  await espera(300);
+  registrar(G, 'a partilha de ICMS/ISS não deixa o resultado desatualizado', !(await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none')), '');
+  const antes = pedidos.length;
+  await pagina.click('[data-acao="projecao"]');
+  await pagina.waitForFunction(() => /ano a ano até 2033/i.test(document.querySelector('#projecao-corpo').innerText) || /Não foi possível/.test(document.querySelector('#projecao-corpo').innerText), { timeout: 90000 });
+  const reqs = obs(pedidos.slice(antes));
+  const anosPedidos = reqs.map((p) => p.corpo?.dhFatoGerador?.slice(0, 4)).sort();
+  const r33 = reqs.find((p) => p.corpo?.dhFatoGerador?.startsWith('2033'));
+  const ibs33 = r33?.corpo.itens.map((x) => Math.round((x.aliquotasNominais.ibsEstadual + x.aliquotasNominais.ibsMunicipal) * 10000) / 10000);
+  registrar(G, 'pede 2027 a 2033 à calculadora do Regime Regular, com a CBS cheia e o IBS de referência em 2033',
+    reqs.length === 7 && reqs.every((p) => /regime-geral$/.test(p.url)) && JSON.stringify(anosPedidos) === '["2027","2028","2029","2030","2031","2032","2033"]'
+      && ibs33?.every((x) => x === 17.7) && r33.corpo.itens.every((x) => x.aliquotasNominais.cbs === 8.8), JSON.stringify({ anosPedidos, ibs33 }));
+  const pj = await texto('#projecao-corpo');
+  registrar(G, 'quadro: dentro e por fora em cada ano, com o crédito ao comprador', /DENTRO × FORA DO DAS/i.test(pj) && /CRÉDITO AO COMPRADOR/i.test(pj) && /2033/.test(pj), pj.slice(0, 300));
+  const svgs = await pagina.$$eval('#projecao-corpo svg', (s) => s.length);
+  registrar(G, 'barras em SVG, sem style inline', svgs === 8 && !(await pagina.$eval('#projecao-corpo', (e) => e.innerHTML.includes('style='))), String(svgs));
+  await pagina.click('#btn-apresentar');
+  await espera(400);
+  const ap = await texto('#apresentacao');
+  registrar(G, 'relatório do cliente traz a projeção, sem o aviso para o contador', /ANO A ANO ATÉ 2033: DENTRO × FORA DO DAS/i.test(ap) && !/Clique em "Calcular projeção"/.test(ap) && /referência estimada/.test(ap), '');
+  await pagina.click('#btn-fechar-apresentacao');
+  const csv = await pagina.evaluate(async () => {
+    let conteudo = '';
+    const original = URL.createObjectURL;
+    const clique = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {}; // não navega para o blob falso
+    URL.createObjectURL = (b) => { b.text().then((t) => { conteudo = t; }); return 'blob:teste'; };
+    document.querySelector('[data-acao="planilha"]').click();
+    await new Promise((r) => setTimeout(r, 300));
+    URL.createObjectURL = original;
+    HTMLAnchorElement.prototype.click = clique;
+    return conteudo;
+  });
+  registrar(G, 'planilha traz a projeção dentro × fora, ano a ano', /Projeção ano a ano: dentro × fora do DAS/.test(csv) && /^2033;/m.test(csv) && /^2026;/m.test(csv), csv.split('\r\n').slice(-10).join(' | '));
+  await pagina.click('#cab-ibsReferencia', { clickCount: 3 });
+  await pagina.type('#cab-ibsReferencia', '20');
+  await espera(300);
+  registrar(G, 'mudar a referência do IBS pede um novo cálculo da projeção', /referência do IBS mudou/.test(await texto('#projecao-corpo')), '');
+  // Regime Regular fora do ar no cálculo: sem o lado por fora, a projeção do Simples explica e não aparece
+  interceptar = (req) => (/observabilidade\/regime-geral$/.test(req.url()) ? 'abortar' : undefined);
+  await calcularNaTela();
+  interceptar = null;
+  registrar(G, 'sem o cálculo por fora, a projeção do Simples explica o motivo', /precisa do cálculo por fora do DAS/.test(await texto('#resultado')) && !(await pagina.$('[data-acao="projecao"]')), '');
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
 // ------------------------------------------------------------------ execução
 const inicio = Date.now();
-const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao, compras: grupoCompras, foradas: grupoForaDAS };
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao, compras: grupoCompras, foradas: grupoForaDAS, projecaosn: grupoProjecaoSN };
 for (const g of GRUPOS) {
   if (!mapa[g]) continue;
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }

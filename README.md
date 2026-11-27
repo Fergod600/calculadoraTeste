@@ -20,7 +20,8 @@ resultado ao lado. Quando algo do cálculo muda depois de calcular, o painel avi
 com menos de 1024 px, como celular ou janela estreita, aparece só o aviso "Use no computador".
 
 1. **Cliente**: nome, CNPJ opcional e responsável. Ao importar uma nota, nome e CNPJ vêm do emitente.
-2. **Empresa e venda**: Lucro Presumido/Real ou Simples, ano (2026 a 2028), cidade e para quem vende. No Simples:
+2. **Empresa e venda**: Lucro Presumido/Real ou Simples, ano (2026 a 2028; no Simples, 2027 e 2028, porque a calculadora
+   oficial do Simples só calcula a partir de 2027), cidade e para quem vende. No Simples:
    atividade e alíquotas efetivas de CBS e IBS do PGDAS-D, que valem para todos os itens. Em **Mais opções da
    operação** ficam a data exata, a venda para o governo, as alíquotas padrão (regular) e a situação no Simples
    (CRT 1, sublimite ou CBS/IBS por fora). No Simples, a partir de 2027, ficam ali também o estado, a cidade e as
@@ -106,7 +107,17 @@ a mesma venda para cada ano de 2027 a 2033, e a calculadora aplica as reduções
   - **ICMS e ISS:** inteiros até 2028, depois 90%, 80%, 70% e 60%, e acabam em 2033.
 - **O que aparece:** barras por ano com a linha de "hoje" e uma tabela com o total e a diferença. A projeção entra no relatório do cliente e na planilha.
 - **Recalcular:** mudar a referência do IBS pede uma nova projeção. Um novo cálculo descarta a projeção anterior.
-- **Simples:** ainda não tem projeção.
+- **Simples: dentro × fora do DAS, ano a ano.** Em "DAS de hoje", além da alíquota efetiva e da parte de PIS + Cofins,
+  informe a **parte de ICMS ou ISS no DAS** (Anexo I, faixa 1: 34%). **Calcular projeção** manda os itens à calculadora
+  do Regime Regular para cada ano de 2027 a 2033 (lado por fora), com as compras.
+  - **Dentro do DAS:** a alíquota efetiva é a de hoje. A parte de PIS/Cofins vira CBS (a do DAS) e a de ICMS/ISS vira
+    IBS no ritmo da transição: 90% a 60% continuam ICMS/ISS de 2029 a 2032, e em 2033 é tudo IBS. O total fica
+    praticamente igual ao de hoje.
+  - **Por fora:** o DAS sem CBS e IBS (com o ICMS/ISS que ainda existir), mais a CBS e o IBS do regime regular de cada
+    ano, menos o crédito de CBS/IBS das compras.
+  - **O que aparece:** duas barras por ano (azul dentro, cobre por fora) e uma tabela com o total a pagar e o crédito
+    para quem compra da empresa nos dois caminhos. Entra no relatório do cliente e na planilha (com a decomposição).
+  - A faixa do Simples e a partilha ficam iguais às de hoje em todos os anos.
 
 Com o comparativo e a projeção, o relatório do cliente pode ocupar 2 páginas A4.
 
@@ -248,7 +259,7 @@ cd ..
 node tests/interface.mjs
 ```
 
-São 244 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
+São 263 casos que abrem a tela num navegador de verdade (Edge ou Chrome instalado; outro caminho:
 `NAVEGADOR=...`):
 
 | Grupo | O que confere |
@@ -262,7 +273,8 @@ São 244 casos que abrem a tela num navegador de verdade (Edge ou Chrome instala
 | `comparativo` | contas do hoje × reforma (Presumido, Real, serviço com ISS, 2026 sem mudança, item fora da conta, impostos da nota, valores inválidos), painel, atualização sem novo cálculo, relatório sem orientações internas, planilha, XML preenchendo os impostos, estado antigo; Simples: DAS de hoje × com CBS/IBS, 2026, dados faltando, por fora, relatório |
 | `projecao` | IBS de cada ano e a divisão entre estado e município, 2026 igual a hoje, ICMS/ISS caindo até sumir em 2033, item recusado num ano, referência inválida, os 7 pedidos à calculadora com o IBS de 2033, total de 2033, barras em SVG (CSP), referência alterada, relatório, novo cálculo |
 | `compras` | créditos de hoje (Presumido, Real, indústria, valor informado), compras corrompidas, crédito de CBS/IBS só de fornecedor do regime regular, compra recusada, total a pagar, 2026; XML de compra regular e do Simples, pedido à calculadora, comparativo, Lucro Real, crédito informado, projeção, resultado desatualizado, Simples, exemplo |
-| `foradas` | Simples dentro × fora do DAS: contas em centavos (DAS sem CBS/IBS, CBS/IBS cheias, créditos das compras, crédito para o comprador), CBS pendente do CRT 3, item recusado pelo Regime Regular, falha da calculadora, 2026; na tela: pedido ao Regime Regular (CST, alíquotas, cidade), CBS por fora igual à da calculadora, compras com crédito, situação "por fora", relatório, planilha e Regime Regular fora do ar |
+| `foradas` | Simples dentro × fora do DAS: contas em centavos (DAS sem CBS/IBS, CBS/IBS cheias, créditos das compras, crédito para o comprador), CBS pendente do CRT 3, item recusado pelo Regime Regular, falha da calculadora, 2026; na tela: pedido ao Regime Regular (CST, alíquotas, cidade), CBS por fora igual à da calculadora, compras com crédito, situação "por fora", relatório, planilha, Regime Regular fora do ar, Simples só a partir de 2027 e cidade/alíquota por fora inválidas |
+| `projecaosn` | projeção do Simples: DAS dentro constante com o ICMS/ISS virando IBS, por fora com CBS/IBS do ano e créditos, crédito ao comprador, item recusado, entrada da projeção; na tela: pede a partilha de ICMS/ISS, 7 pedidos ao Regime Regular com o IBS de referência em 2033, barras em SVG, relatório, planilha, referência alterada, sem o cálculo por fora |
 | `salvas` | salvar (Ctrl+S) com o resumo do cálculo, status nova/salva/alterada, lista com busca por nome e CNPJ e nome com HTML escapado, começar do zero e reabrir sem a alteração não salva, planilha CSV (BOM, separadores, coluna do Seletivo, fórmula neutralizada), excluir, importar arquivo, arquivo inválido ou malicioso, lista corrompida no navegador, limite de 300 |
 
 Variáveis: `GRUPOS=ataques,http`, `SEMENTE=7`, `VERBOSO=1`, `N_RG=50 N_SN=30` (quantidade de cenários aleatórios).
@@ -386,7 +398,7 @@ a cada atualização (e sempre que sair notícia sobre o tema), confira:
 |---|---|---|
 | Alíquotas padrão da tela: CBS 8,8%, IBS estadual 0,05% e IBS municipal 0,05% | `ALIQ_PADRAO` em `web/assets/js/app.js` (e as mesmas em `tests/` e `tools/cenarios-referencia.mjs`) | A alíquota de referência da CBS é fixada pelo Senado. O IBS cresce na transição (2029 a 2032) e cada estado e município pode fixar a sua |
 | Alíquotas por item | "Mais opções" de cada item na tela | Regimes específicos e reduções |
-| Percentuais do Simples (pCBSSN/pIBSSN) e, no comparativo, a alíquota efetiva do DAS de hoje e a partilha de PIS + Cofins | Digitados pelo contador na tela | Dependem do anexo, da faixa e da partilha do Simples |
+| Percentuais do Simples (pCBSSN/pIBSSN) e, no comparativo e na projeção, a alíquota efetiva do DAS de hoje e as partilhas de PIS + Cofins e de ICMS/ISS | Digitados pelo contador na tela | Dependem do anexo, da faixa e da partilha do Simples |
 | Alíquotas do Simples "por fora do DAS" (padrão igual a `ALIQ_PADRAO`) | "Mais opções da operação" no Simples (`sn.cab` em `estadoInicial`, `web/assets/js/app.js`) | As mesmas do regime regular: referência da CBS e IBS do estado e do município |
 | Alíquota de referência do IBS na projeção (padrão 17,7%, estimativa) e o ritmo da transição (IBS 10% a 40% de 2029 a 2032; ICMS/ISS 90% a 60%) | `IBS_REFERENCIA_PADRAO`, `PARTE_IBS` e `RESTA_ICMS_ISS` em `web/assets/js/projecao.js`; a referência também no painel | O Senado fixa a referência; a transição está na EC 132/2023 e na LC 214/2025 |
 | PIS/Cofins de hoje do comparativo (Presumido 0,65% + 3%; Real 1,65% + 7,6%; crédito das compras no Real 9,25%) e ICMS/ISS digitados | `REGIMES_HOJE` em `web/assets/js/comparativo.js`; ICMS e ISS em "Impostos de hoje" | Mudança de lei antes de 2027, ou alíquota de ICMS/ISS do estado e do município |

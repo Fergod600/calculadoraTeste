@@ -221,5 +221,6 @@ export function compararSN(res, cab, compras = null) {
     semCalculoFora: porFora && !teste && !dentroFora, foraErro: res.fora?.erro || '',
     venda: receita, hoje, noAno, totalHoje, totalAno, diferenca: totalAno - totalHoje, dentroFora,
     aliqFora: { cbs: res.cab?.aliqCbs, uf: res.cab?.aliqIbsUf, mun: res.cab?.aliqIbsMun },
+    partilhaICMSISS: pct(cab.hojePartilhaICMSISS), itens: linhas, // para a projeção do Simples
   };
 }

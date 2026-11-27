@@ -214,6 +214,12 @@ export function planilhaCSV(res, cliente, cmp = null, projecao = null) {
         ['Crédito para quem compra da empresa', num(d.creditoCliente), num(f.creditoCliente)],
         [`Por fora: CBS ${String(cmp.aliqFora?.cbs ?? '').replace('.', ',')}% e IBS ${String(cmp.aliqFora?.uf ?? '').replace('.', ',')}% + ${String(cmp.aliqFora?.mun ?? '').replace('.', ',')}%, pela calculadora do Regime Regular, sobre a receita de ${num(df.receita)}.${df.semCompras ? ' Sem compras informadas (sem créditos).' : ''}`]);
     }
+    if (projecao?.length && projecao[0].dentro) {
+      linhas.push([], ['Projeção ano a ano: dentro × fora do DAS (R$)'],
+        ['Ano', 'Receita', 'Dentro: DAS sem CBS/IBS', 'Dentro: CBS', 'Dentro: IBS', 'Dentro: total', 'Por fora: CBS', 'Por fora: IBS', 'Por fora: créditos', 'Por fora: total', 'Fora − dentro', 'Crédito ao comprador (dentro)', 'Crédito ao comprador (por fora)'],
+        ...projecao.map((l) => [String(l.ano), num(l.receita), num(l.dentro.das), num(l.dentro.cbs), num(l.dentro.ibs), num(l.dentro.total),
+          ...(l.fora ? [num(l.fora.cbs), num(l.fora.ibs), num(l.fora.creditos), num(l.fora.total), num(l.fora.total - l.dentro.total), num(l.dentro.credComprador), num(l.fora.credComprador)] : ['', '', '', '', '', '', ''])]));
+    }
   } else if (cmp && cmp.modo !== 'sn' && cmp.venda > 0) {
     const n = cmp.noAno, h = cmp.hoje, a = cmp.ano;
     linhas.push([], [`Hoje × com a reforma (${a})`], ['Tributo', 'Hoje (R$)', `Em ${a} (R$)`],

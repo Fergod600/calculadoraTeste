@@ -10,6 +10,24 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.9.0] - 2026-11-27
+
+### Adicionado
+- **Projeção do Simples 2026 a 2033: dentro × fora do DAS.** Ano a ano, compara:
+  - dentro do DAS, com a parte de ICMS/ISS virando IBS no ritmo da transição;
+  - recolhendo CBS e IBS por fora, com a calculadora oficial do Regime Regular a cada ano e o crédito das compras.
+
+  Mostra também o crédito para quem compra da empresa nos dois caminhos. Aparece no painel, no relatório do cliente
+  e na planilha.
+- Campo "ICMS ou ISS: parte do DAS (%)" em "DAS de hoje", usado na projeção.
+- Grupo `projecaosn` na bateria da interface (16 casos).
+
+### Corrigido
+- No Simples, o "Ano da venda" oferecia 2026, mas a calculadora oficial do Simples só calcula a partir de 2027 e
+  recusava 2026 com "tipo de documento não suportado". Agora o Simples oferece 2027 e 2028. Uma simulação antiga em
+  2026 mostra o aviso antes de chamar a calculadora.
+- No Simples, cidade ou alíquota "por fora" inválida é apontada na tela antes de calcular.
+
 ## [0.8.0] - 2026-11-27
 
 ### Adicionado

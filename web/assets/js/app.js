@@ -12,7 +12,7 @@ import { valorBR, valorTela, resumir, texto } from './formato.js';
 import { VERSAO, CALCULADORAS } from './versao.js';
 import * as Salvas from './simulacoes.js';
 import { compararRG, compararSN, REGIMES_HOJE } from './comparativo.js';
-import { calcularProjecao, linhasProjecao, projecaoHTML, IBS_REFERENCIA_PADRAO, referenciaValida } from './projecao.js';
+import { calcularProjecao, linhasProjecao, projecaoHTML, IBS_REFERENCIA_PADRAO, referenciaValida, resultadoForaSN, linhasProjecaoSN, projecaoSNHTML } from './projecao.js';
 import { compraVazia, normalizarCompras, compraCalculavel, comprasParaApi, LIMITE_COMPRAS } from './compras.js';
 
 // ============================================================ estado
@@ -45,7 +45,7 @@ const estadoInicial = () => ({
   cliente: { nome: '', cnpj: '', responsavel: '', obs: '' },
   rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '', hojeISS: '', ibsReferencia: IBS_REFERENCIA_PADRAO, hojeIndustria: false }, itens: [itemVazio()], compras: [] },
   // Simples: uf, município e alíquotas servem ao lado "recolher CBS/IBS por fora do DAS" (calculadora do Regime Regular).
-  sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '', uf: 'RN', municipio: '2402006', ...ALIQ_PADRAO }, itens: [itemVazio()], compras: [] },
+  sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '', hojePartilhaICMSISS: '', uf: 'RN', municipio: '2402006', ...ALIQ_PADRAO, ibsReferencia: IBS_REFERENCIA_PADRAO }, itens: [itemVazio()], compras: [] },
 });
 
 /**
@@ -410,7 +410,8 @@ const OPS_DESTINO = [['55', 'Outra empresa (nota fiscal NF-e)'], ['65', 'Consumi
 const ANOS = [2026, 2027, 2028];
 function campoAno(c) {
   const a = Number(String(c.data).slice(0, 4));
-  const anos = ANOS.includes(a) ? ANOS : [...ANOS, a].sort();
+  const base = S.modo === 'sn' ? ANOS.filter((y) => y >= 2027) : ANOS; // o Simples só calcula a partir de 2027
+  const anos = base.includes(a) ? base : [...base, a].sort();
   return `<select id="cab-ano" data-ano class="campo">${anos.map((y) => `<option value="${y}" ${y === a ? 'selected' : ''}>${y}${y === 2026 ? ' (ano de teste)' : ''}</option>`).join('')}</select>`;
 }
 const detalhes = (id, resumo, corpo, classe = '') => `
@@ -476,8 +477,9 @@ async function renderCabecalho() {
       `<div class="col-span-2 rounded border border-slate-200 bg-slate-50 p-3 md:col-span-6">
         <p class="rotulo">DAS de hoje, para comparar com a reforma <span class="font-normal text-slate-500">(do extrato do PGDAS-D)</span></p>
         <div class="grid grid-cols-2 gap-3 md:grid-cols-6">
-          ${campoCab('hojeDAS', 'Alíquota efetiva do DAS hoje (%)', `${inp('hojeDAS', c.hojeDAS, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 7,3"')}<span class="ajuda">Conforme anexo e faixa da empresa.</span>`, 'col-span-2 md:col-span-3')}
-          ${campoCab('hojePartilhaPC', 'PIS + Cofins: parte do DAS (%)', `${inp('hojePartilhaPC', c.hojePartilhaPC, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 15,5"')}<span class="ajuda">Soma da partilha de PIS e Cofins na faixa (Anexo I, faixa 1: 2,76 + 12,74).</span>`, 'col-span-2 md:col-span-3')}
+          ${campoCab('hojeDAS', 'Alíquota efetiva do DAS hoje (%)', `${inp('hojeDAS', c.hojeDAS, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 7,3"')}<span class="ajuda">Conforme anexo e faixa da empresa.</span>`, 'col-span-2')}
+          ${campoCab('hojePartilhaPC', 'PIS + Cofins: parte do DAS (%)', `${inp('hojePartilhaPC', c.hojePartilhaPC, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 15,5"')}<span class="ajuda">Soma da partilha de PIS e Cofins na faixa (Anexo I, faixa 1: 2,76 + 12,74).</span>`, 'col-span-2')}
+          ${campoCab('hojePartilhaICMSISS', 'ICMS ou ISS: parte do DAS (%)', `${inp('hojePartilhaICMSISS', c.hojePartilhaICMSISS, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 34"')}<span class="ajuda">Partilha do ICMS (comércio, indústria) ou do ISS (serviços) na faixa (Anexo I, faixa 1: 34). Usada na projeção.</span>`, 'col-span-2')}
         </div>
       </div>`,
       `<div class="col-span-2 md:col-span-6">${detalhes('op-mais', `Mais opções da operação ${comAliq ? `<span class="font-normal text-slate-500">· por fora do DAS: CBS ${aliqBR(c.aliqCbs)}%, IBS ${aliqBR(c.aliqIbsUf)}% + ${aliqBR(c.aliqIbsMun)}%</span>` : ''}`, `
@@ -870,6 +872,13 @@ function validar() {
     if (!/^\d{7}$/.test(String(c.municipio || ''))) errosLocais['cab:municipio'] = 'Escolha a cidade';
     if (ano() >= 2027) for (const k of ['aliqCbs', 'aliqIbsUf', 'aliqIbsMun']) if (!RE_ALIQ.test(String(c[k] ?? '').trim())) { errosLocais[`cab:${k}`] = 'Use só números, ex.: 8,8'; abertos.add('op-mais'); }
   } else {
+    // A calculadora oficial do Simples só calcula de 2027 em diante (em 2026 recusa qualquer documento).
+    if (ano() < 2027) errosLocais['cab:ano'] = 'A calculadora do Simples calcula a partir de 2027';
+    else {
+      // Lado "por fora do DAS" (calculadora do Regime Regular)
+      if (!/^\d{7}$/.test(String(c.municipio || ''))) { errosLocais['cab:municipio'] = 'Escolha a cidade'; abertos.add('op-mais'); }
+      for (const k of ['aliqCbs', 'aliqIbsUf', 'aliqIbsMun']) if (!RE_ALIQ.test(String(c[k] ?? '').trim())) { errosLocais[`cab:${k}`] = 'Use só números, ex.: 8,8'; abertos.add('op-mais'); }
+    }
     if (vazio(c.cAtivSN)) errosLocais['cab:cAtivSN'] = 'Escolha a atividade da empresa';
     for (const k of ['pCBSSN', 'pIBSSN']) {
       const v = String(c[k] ?? '').trim();
@@ -1089,18 +1098,22 @@ function renderResultado() {
       <div class="mt-3 flex justify-end"><button data-acao="planilha" class="btn-sec" title="Arquivo .csv que abre no Excel">Baixar planilha (Excel)</button></div></div>`;
   }
   const blocoComparativo = interp.validos ? '<div id="comparativo" class="relatorio rounded-md bg-white p-4 shadow-sm"></div>' : '';
+  // Simples: a projeção compara dentro × fora do DAS, então precisa do cálculo "por fora" (2027 em diante).
+  const snSemProjecao = !rg && (Number(String(resultado.cab.data).slice(0, 4)) < 2027
+    ? 'A projeção do Simples começa num ano a partir de 2027: escolha 2027 ou 2028 em "Ano da venda" e calcule de novo.'
+    : !resultado.fora || resultado.fora.erro ? 'A projeção do Simples precisa do cálculo por fora do DAS, que não respondeu. Calcule de novo.' : '');
   const blocoProjecao = !interp.validos ? ''
-    : rg ? `<div class="relatorio rounded-md bg-white p-4 shadow-sm">
+    : !snSemProjecao ? `<div class="relatorio rounded-md bg-white p-4 shadow-sm">
         <div class="flex flex-wrap items-end gap-2">
-          <div class="flex-1"><p class="text-sm font-bold uppercase tracking-wide text-navy-800">Projeção 2026 a 2033</p>
-            <p class="text-xs text-slate-500">Calcula cada ano da transição na calculadora oficial.</p></div>
+          <div class="flex-1"><p class="text-sm font-bold uppercase tracking-wide text-navy-800">Projeção 2026 a 2033${rg ? '' : ': dentro × fora do DAS'}</p>
+            <p class="text-xs text-slate-500">Calcula cada ano da transição na calculadora oficial${rg ? '' : ' do Regime Regular (lado por fora)'}.</p></div>
           <div class="w-40"><label class="rotulo" for="cab-ibsReferencia">IBS de referência (%)</label>
             <input id="cab-ibsReferencia" data-cab="ibsReferencia" class="campo" inputmode="decimal" maxlength="7" value="${esc(cur().cab.ibsReferencia ?? IBS_REFERENCIA_PADRAO)}" title="Estimativa: IVA de referência de ~26,5% menos a CBS de 8,8%. A alíquota oficial ainda será fixada."></div>
           <button data-acao="projecao" class="btn-pri">Calcular projeção</button>
         </div>
         <div id="projecao-corpo" class="mt-3"></div>
       </div>`
-      : '<p class="rounded-md bg-white/70 p-3 text-xs text-slate-500">A projeção ano a ano ainda é só para Lucro Presumido e Lucro Real.</p>';
+      : `<p class="rounded-md bg-white/70 p-3 text-xs text-slate-500">${esc(snSemProjecao)}</p>`;
   const apresentar = interp.validos ? `
     <div class="flex flex-col gap-3 rounded-md bg-navy-800 p-4 text-white md:flex-row md:items-end">
       <div class="flex-1">
@@ -1142,7 +1155,7 @@ async function calcularForaSN(m, itensSN) {
     const interp = interpretar(r.corpo, itens.length);
     const porItem = {};
     interp.itens.forEach((x) => { porItem[x.indice] = x; });
-    return { porItem };
+    return { porItem, enviados: itens, cab }; // itens e cabeçalho servem à projeção do lado por fora
   } catch (e) {
     return { porItem: {}, erro: e.message };
   }
@@ -1284,29 +1297,39 @@ function renderComparativo() {
 let projecao = null;      // { res, referencia, dados } da última projeção calculada
 let projetando = false;
 const projecaoValida = () => !!(projecao && projecao.res === resultado && referenciaValida(cur().cab.ibsReferencia) === projecao.referencia);
+// Simples: precisa da alíquota efetiva, da partilha de PIS/Cofins e da de ICMS/ISS do DAS de hoje.
+const faltaDasSN = (cmp) => cmp?.modo === 'sn' && (cmp.incompleto || !cmp.partilhaICMSISS || cmp.partilha + cmp.partilhaICMSISS > 100 || !cmp.dentroFora);
 function linhasDaProjecao() {
   const cmp = comparativoAtual();
-  return projecaoValida() && cmp?.modo !== 'sn' && cmp?.venda > 0 ? { cmp, linhas: linhasProjecao(projecao.dados, cmp) } : null;
+  if (!projecaoValida() || !(cmp?.venda > 0)) return null;
+  if (cmp.modo === 'sn') return faltaDasSN(cmp) ? null : { cmp, sn: true, linhas: linhasProjecaoSN(projecao.dados, cmp) };
+  return { cmp, linhas: linhasProjecao(projecao.dados, cmp) };
 }
+const htmlProjecao = (p, opcoes) => (p.sn ? projecaoSNHTML : projecaoHTML)(p.linhas, p.cmp, projecao.referencia, opcoes);
 function renderProjecao() {
   const el = document.getElementById('projecao-corpo');
   if (!el || projetando) return;
   const p = linhasDaProjecao();
-  if (p) { el.innerHTML = projecaoHTML(p.linhas, p.cmp, projecao.referencia); return; }
-  el.innerHTML = projecao && projecao.res === resultado
-    ? '<p class="text-sm text-amber-800">A referência do IBS mudou: clique em <b>Calcular projeção</b> para atualizar.</p>'
-    : '<p class="text-sm text-slate-500">Clique em <b>Calcular projeção</b> para ver quanto esta venda pagaria em cada ano até 2033.</p>';
+  if (p) { el.innerHTML = htmlProjecao(p); return; }
+  const cmp = comparativoAtual();
+  el.innerHTML = faltaDasSN(cmp)
+    ? '<p class="text-sm text-slate-600">Para a projeção do Simples, informe na seção 2, em "DAS de hoje", a <b>alíquota efetiva</b>, a <b>parte de PIS + Cofins</b> e a <b>parte de ICMS ou ISS</b> no DAS.</p>'
+    : projecao && projecao.res === resultado
+      ? '<p class="text-sm text-amber-800">A referência do IBS mudou: clique em <b>Calcular projeção</b> para atualizar.</p>'
+      : `<p class="text-sm text-slate-500">Clique em <b>Calcular projeção</b> para ver quanto esta venda pagaria em cada ano até 2033${S.modo === 'sn' ? ', dentro e fora do DAS' : ''}.</p>`;
 }
 async function rodarProjecao() {
-  if (projetando || !resultado || resultado.modo !== 'rg') return;
+  if (projetando || !resultado || resultado.modo !== S.modo) return;
   const el = document.getElementById('projecao-corpo');
   const ref = referenciaValida(cur().cab.ibsReferencia);
   if (!ref) { el.innerHTML = '<p class="text-sm text-red-700">Informe a alíquota de referência do IBS (entre 0 e 50%).</p>'; return; }
   const res = resultado;
+  const entrada = res.modo === 'rg' ? res : resultadoForaSN(res);
+  if (!entrada) return;
   projetando = true;
   el.innerHTML = '<p class="text-sm text-slate-600">Calculando 2027 a 2033 na calculadora oficial…</p>';
   try {
-    const dados = await calcularProjecao(res, res.cab, ref, { chamar, payloadRG, interpretar, resumoItemRG, url: `${API.rg}/observabilidade/regime-geral` });
+    const dados = await calcularProjecao(entrada, entrada.cab, ref, { chamar, payloadRG, interpretar, resumoItemRG, url: `${API.rg}/observabilidade/regime-geral` });
     if (res === resultado) projecao = { res, referencia: ref, dados };
   } catch (e) {
     projetando = false;
@@ -1323,7 +1346,7 @@ function abrirApresentacao() {
   const box = $('#apresentacao');
   const p = linhasDaProjecao();
   box.innerHTML = htmlApresentacao(resultado, S.cliente, cache.csts[resultado.cab.data], comparativoAtual(),
-    p ? projecaoHTML(p.linhas, p.cmp, projecao.referencia, { cliente: true }) : '');
+    p ? htmlProjecao(p, { cliente: true }) : '');
   box.classList.remove('hidden');
   document.body.classList.add('overflow-hidden');
   box.scrollTop = 0;

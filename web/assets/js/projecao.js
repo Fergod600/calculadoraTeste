@@ -8,7 +8,7 @@
 // Os impostos de hoje vêm do comparativo (comparativo.js): PIS, Cofins e IPI até 2026; ICMS e ISS inteiros até
 // 2028 e depois 90%, 80%, 70% e 60% (2029 a 2032); em 2033 deixam de existir. 2026 é o ano de teste: igual a hoje.
 // A alíquota de referência do IBS ainda não foi fixada: o valor usado é uma estimativa e aparece no quadro.
-import { esc, reais, porcento } from './relatorio.js';
+import { esc, reais, porcento, aliqBR } from './relatorio.js';
 
 export const ANOS = [2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033];
 export const RESTA_ICMS_ISS = { 2026: 1, 2027: 1, 2028: 1, 2029: 0.9, 2030: 0.8, 2031: 0.7, 2032: 0.6, 2033: 0 };
@@ -154,5 +154,120 @@ export function projecaoHTML(linhas, cmp, referencia, { cliente = false } = {}) 
         Alíquota de referência do IBS usada: <b>${fmtPct(referencia)}%</b> (estimativa; a oficial ainda será fixada). CBS e Seletivo iguais em todos os anos.
         ${fora.length ? `Em ${fora.join(', ')}, algum item não foi aceito pela calculadora e ficou fora daquele ano.` : ''}</p>
       ${cliente ? '' : '<p class="mt-1 text-[11px] text-amber-800">Os valores de hoje seguem o comparativo acima (nota fiscal ou estimativa). Mudou a referência do IBS? Clique em "Calcular projeção" de novo.</p>'}
+    </div>`;
+}
+
+// ------------------------------------------------------------------ Simples Nacional
+// Ano a ano, dois caminhos, com os itens que as duas calculadoras aceitaram (comparativo dentro × fora):
+//   Dentro do DAS  a alíquota efetiva do DAS é a de hoje. A parte de PIS/Cofins vira CBS em 2027 (a CBS do DAS que a
+//                  calculadora do Simples devolveu). A parte de ICMS/ISS vai virando IBS no mesmo ritmo da transição:
+//                  90%, 80%, 70% e 60% continuam ICMS/ISS de 2029 a 2032, o resto vira IBS; em 2033 é tudo IBS.
+//                  Em 2027-2028 o IBS do DAS é o percentual informado (pIBSSN).
+//   Por fora       o DAS fica sem a CBS e o IBS (IRPJ, CSLL, CPP, IPI e o ICMS/ISS que ainda existir), mais a CBS e o
+//                  IBS do regime regular de cada ano (calculadora do Regime Regular, IBS como na projeção do Lucro
+//                  Presumido/Real), menos o crédito de CBS/IBS das compras do ano.
+// O crédito para quem compra da empresa é a CBS + IBS de cada caminho.
+
+/** Monta, a partir do cálculo "por fora" do Simples, a entrada que calcularProjecao espera. */
+export function resultadoForaSN(res) {
+  const fora = res.fora;
+  if (!fora?.enviados || fora.erro) return null;
+  const okSN = new Set(res.interp.itens.filter((r) => r.tribCalc).map((r) => r.indice));
+  const itens = fora.enviados.map((_, i) => ({ indice: i, tribCalc: okSN.has(i) ? fora.porItem[i]?.tribCalc || null : null }));
+  return { interp: { itens }, itensEnviados: fora.enviados, cab: fora.cab, compras: res.compras };
+}
+
+/** Uma linha por ano (centavos). cmp é o comparativo do Simples (compararSN), com a partilha de ICMS/ISS do DAS. */
+export function linhasProjecaoSN(proj, cmp) {
+  const porItem = new Map(cmp.itens.filter((l) => l.reg).map((l) => [l.indice, l]));
+  const e = cmp.efetiva, p = cmp.partilha, q = cmp.partilhaICMSISS;
+  const dasDe = (receita) => {
+    const das = Math.round((receita * e) / 100);
+    const pc = Math.round((das * p) / 100);
+    const icmsIss = Math.round((das * q) / 100);
+    return { das, pc, icmsIss, resto: das - pc - icmsIss };
+  };
+  return ANOS.map((ano) => {
+    if (ano === 2026) {
+      const receita = [...porItem.values()].reduce((a, l) => a + l.receita, 0);
+      const d = dasDe(receita);
+      return { ano, teste: true, receita, dentro: { das: d.das, cbs: 0, ibs: 0, total: d.das, credComprador: 0 }, fora: null, foraDaConta: 0 };
+    }
+    const a = proj.anos[ano];
+    let receita = 0, cbsDas = 0, ibsDas = 0, cbs = 0, ibs = 0, fora = 0;
+    for (const it of a?.itens || []) {
+      const l = porItem.get(it.indice);
+      if (!l) continue;
+      if (!it.ok) { fora++; continue; }
+      receita += l.receita; cbsDas += l.cbs; ibsDas += l.ibs; cbs += it.cbs; ibs += it.ibs;
+    }
+    const d = dasDe(receita);
+    const icmsIss = Math.round(d.icmsIss * RESTA_ICMS_ISS[ano]);
+    const ibsDentro = ano <= 2028 ? ibsDas : d.icmsIss - icmsIss;
+    const dentroDas = d.resto + icmsIss;
+    const creditos = a?.creditos ? a.creditos.cbs + a.creditos.ibs : 0;
+    return {
+      ano, receita, foraDaConta: fora, ibsAliq: a?.ibs,
+      dentro: { das: dentroDas, cbs: cbsDas, ibs: ibsDentro, total: dentroDas + cbsDas + ibsDentro, credComprador: cbsDas + ibsDentro },
+      fora: { das: dentroDas, cbs, ibs, creditos, total: dentroDas + cbs + ibs - creditos, credComprador: cbs + ibs },
+    };
+  });
+}
+
+/** Quadro da projeção do Simples (painel e relatório do cliente). */
+export function projecaoSNHTML(linhas, cmp, referencia, { cliente = false } = {}) {
+  const valores = linhas.flatMap((l) => [l.dentro.total, l.fora?.total || 0]);
+  const maior = Math.max(...valores, 1);
+  const temCred = linhas.some((l) => l.fora?.creditos);
+  const fmtPct = (n) => n.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
+  const largura = (c) => Math.max(0.5, Math.round((c / maior) * 1000) / 10);
+  // Barras em SVG (a CSP não permite style="" inline): azul = dentro do DAS, cobre = por fora.
+  const barra = (l) => `
+    <div class="flex items-center gap-2">
+      <span class="w-10 text-xs font-semibold text-navy-800">${l.ano}</span>
+      <svg viewBox="0 0 100 10" preserveAspectRatio="none" class="h-5 flex-1" role="img" aria-label="${l.ano}: dentro ${esc(reais(l.dentro.total))}${l.fora ? `, por fora ${esc(reais(l.fora.total))}` : ''}">
+        <rect x="0" y="0" width="100" height="10" rx="1" class="fill-slate-100"></rect>
+        <rect x="0" y="0.5" width="${largura(l.dentro.total)}" height="${l.fora ? 4.25 : 9}" rx="0.8" class="fill-navy-500"></rect>
+        ${l.fora ? `<rect x="0" y="5.25" width="${largura(l.fora.total)}" height="4.25" rx="0.8" class="fill-copper-400"></rect>` : ''}
+      </svg>
+      <span class="w-40 text-right text-xs tabular-nums">${reais(l.dentro.total)}${l.fora ? ` · ${reais(l.fora.total)}` : ''}</span>
+    </div>`;
+  const dif = (l) => (l.fora ? l.fora.total - l.dentro.total : 0);
+  const linhaTab = (l) => `
+    <tr class="border-b border-slate-200">
+      <td class="font-semibold">${l.ano}${l.teste ? ' <span class="text-[11px] font-normal text-slate-500">(teste)</span>' : ''}</td>
+      <td class="num font-semibold">${reais(l.dentro.total)}</td>
+      <td class="num font-semibold">${l.fora ? reais(l.fora.total) : '—'}</td>
+      <td class="num ${dif(l) > 0 ? 'text-red-700' : dif(l) < 0 ? 'text-emerald-700' : ''}">${dif(l) ? `${dif(l) > 0 ? '+' : '−'}${reais(Math.abs(dif(l)))}` : '—'}</td>
+      <td class="num">${l.fora ? reais(l.dentro.credComprador) : '—'}</td>
+      <td class="num">${l.fora ? reais(l.fora.credComprador) : '—'}</td>
+    </tr>`;
+  const final = linhas[linhas.length - 1];
+  const fora = linhas.filter((l) => l.foraDaConta).map((l) => l.ano);
+  const d33 = dif(final);
+  return `
+    <div class="projecao">
+      <h3 class="text-sm font-bold uppercase tracking-wide text-navy-800">Ano a ano até 2033: dentro × fora do DAS</h3>
+      <p class="mt-1 text-sm text-slate-700">Dentro do DAS, esta venda pagaria <b>${reais(final.dentro.total)}</b> em 2033 (${porcento(final.dentro.total, final.receita)} da receita).
+        Recolhendo CBS e IBS por fora, pagaria <b class="${d33 > 0 ? 'text-red-700' : 'text-emerald-700'}">${reais(final.fora.total)}</b>${d33 ? ` (${reais(Math.abs(d33))} ${d33 > 0 ? 'a mais' : 'a menos'})` : ''},
+        e quem compra da empresa aproveitaria <b>${reais(final.fora.credComprador)}</b> de crédito, em vez de ${reais(final.dentro.credComprador)}.</p>
+      <div class="mt-3 space-y-1">${linhas.map(barra).join('')}</div>
+      <p class="mt-1 text-[11px] text-slate-500"><span class="font-semibold text-navy-600">Azul</span>: dentro do DAS · <span class="font-semibold text-copper-600">cobre</span>: CBS e IBS por fora.</p>
+      <div class="tabela-rolavel mt-3 overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead>
+            <tr class="text-[10px] uppercase tracking-wide text-slate-500"><th></th><th class="num" colspan="3">A pagar</th><th class="num" colspan="2">Crédito ao comprador</th></tr>
+            <tr class="border-b-2 border-navy-800 uppercase tracking-wide text-navy-800">
+              <th>Ano</th><th class="num">Dentro do DAS</th><th class="num">Por fora</th><th class="num">Fora × dentro</th><th class="num">Dentro</th><th class="num">Por fora</th>
+            </tr>
+          </thead>
+          <tbody>${linhas.map(linhaTab).join('')}</tbody>
+        </table>
+      </div>
+      <p class="mt-2 text-[11px] leading-snug text-slate-500">Dentro do DAS a alíquota efetiva é a de hoje (${fmtPct(cmp.efetiva)}%): a parte de PIS/Cofins (${fmtPct(cmp.partilha)}%) vira CBS e a de ICMS/ISS (${fmtPct(cmp.partilhaICMSISS)}%) vira IBS no ritmo da transição (90% a 60% de ICMS/ISS de 2029 a 2032; só IBS em 2033).
+        Por fora: CBS de ${aliqBR(cmp.aliqFora?.cbs)}% e IBS de 10% a 40% da referência de 2029 a 2032 e a referência inteira em 2033, calculados pela calculadora oficial do Regime Regular.
+        ${temCred ? `O total por fora já desconta o crédito de CBS/IBS das compras (${reais(final.fora.creditos)} em 2033). ` : ''}Alíquota de referência do IBS usada: <b>${fmtPct(referencia)}%</b> (estimativa; a oficial ainda será fixada).
+        ${fora.length ? `Em ${fora.join(', ')}, algum item não foi aceito pela calculadora e ficou fora daquele ano.` : ''}</p>
+      ${cliente ? '' : '<p class="mt-1 text-[11px] text-amber-800">A faixa do Simples e a partilha foram mantidas iguais às de hoje em todos os anos. Mudou a referência do IBS? Clique em "Calcular projeção" de novo.</p>'}
     </div>`;
 }
