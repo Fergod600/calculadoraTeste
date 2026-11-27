@@ -10,6 +10,15 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.7.0] - 2026-11-27
+
+### Alterado
+- Calculadora oficial do Regime Regular atualizada de 1.7.2 para 1.7.3.
+- Banco de regras V0074, usado também pelo Simples: a Receita adiou de 01/12 para 07/12/2026 a troca de vigência do
+  indicador de operação do IBS/CBS e da classificação de NBS por indicador. Só afeta serviços em operações de 1º a
+  6 de dezembro de 2026. Nenhum dos 12 valores de referência mudou e o contrato da API é o mesmo
+  (relatório: `atualizacoes/2026-11-27-rg-1.7.3.md`).
+
 ## [0.6.0] - 2026-11-27
 
 ### Adicionado

@@ -1,3 +1,3 @@
 // Gerado por tools/versao.mjs. Não edite à mão: rode `node tools/versao.mjs sincronizar`.
-export const VERSAO = '0.6.0';
-export const CALCULADORAS = { rg: '1.7.2', sn: '1.0.2' };
+export const VERSAO = '0.7.0';
+export const CALCULADORAS = { rg: '1.7.3', sn: '1.0.2' };

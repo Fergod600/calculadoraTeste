@@ -8,7 +8,7 @@ ARG JAVA_DB=25
 # ---------- 1) Banco de dados (Flyway do regime regular) ----------
 FROM maven:3.9-eclipse-temurin-${JAVA_DB} AS db
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
-ARG DB_REF=1.7.2
+ARG DB_REF=1.7.3
 RUN git clone --depth 1 --branch ${DB_REF} https://github.com/ReceitaFederal/calculadora-rtc-regime-regular.git /src/rg
 WORKDIR /src/rg
 RUN mkdir -p calculadora/db \

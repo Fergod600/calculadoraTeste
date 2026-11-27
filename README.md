@@ -4,7 +4,7 @@ Interface web para as duas calculadoras oficiais da Reforma Tributária do Consu
 
 | Serviço | Repositório | Versão | Endereço via proxy |
 |---|---|---|---|
-| `api-rg` | [calculadora-rtc-regime-regular](https://github.com/ReceitaFederal/calculadora-rtc-regime-regular) | 1.7.2 | `http://localhost:8000/rg/` |
+| `api-rg` | [calculadora-rtc-regime-regular](https://github.com/ReceitaFederal/calculadora-rtc-regime-regular) | 1.7.3 | `http://localhost:8000/rg/` |
 | `api-sn` | [calculadora-rtc-simples-nacional](https://github.com/ReceitaFederal/calculadora-rtc-simples-nacional) | 1.0.2 | `http://localhost:8000/sn/` |
 | `web` | esta pasta (`web/`), servida por nginx | — | `http://localhost:8000/` |
 
@@ -188,7 +188,7 @@ Fica entre o nginx e as APIs (`navegador → nginx → gateway → api-rg / api-
 (Node puro) e não calcula tributo nenhum. Ele barra três entradas que as APIs oficiais aceitam, mas que
 gerariam documento fiscal rejeitado na autorização:
 
-| Código | Problema | Comportamento das APIs oficiais (1.7.2 / 1.0.2) |
+| Código | Problema | Comportamento das APIs oficiais (1.7.3 / 1.0.2) |
 |---|---|---|
 | `GW-001` | número de item duplicado | calculava os dois; o XML saía com `nItem` repetido e passava na validação do grupo |
 | `GW-002` / `GW-003` | NCM fora de 8 dígitos / NBS fora de 9 | aceitava NCM de 7 dígitos (ex.: `8471301`) |
