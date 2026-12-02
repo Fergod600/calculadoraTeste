@@ -3,12 +3,21 @@
 Todas as mudanças do Simulador da Reforma Tributária (edição Conser) ficam registradas aqui.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e os números seguem o
 [Versionamento Semântico](https://semver.org/lang/pt-BR/). As regras de quando subir cada número
-estão no README, na seção "Versionamento".
+estão no [Guia de desenvolvimento](docs/DESENVOLVIMENTO.md#versionamento), na seção "Versionamento".
 
 Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comando
 `node tools/versao.mjs patch|minor|major` move essa seção para a nova versão.
 
 ## [Não lançado]
+
+## [0.9.2] - 2026-12-02
+
+### Alterado
+- README reescrito para o repositório público: o que o simulador faz, como funciona, como subir e onde está cada
+  documento. O manual de uso foi para `docs/MANUAL.md` e o guia de desenvolvimento (estrutura, gateway, testes,
+  versionamento, atualização das calculadoras e alíquotas) para `docs/DESENVOLVIMENTO.md`, sem perder conteúdo.
+- PDFs de `exemplos/` refeitos com a versão atual: o do Simples traz o dentro × fora do DAS e a projeção, e o do
+  Lucro Presumido, o comparativo e a projeção. Os anteriores eram da versão 0.1.
 
 ## [0.9.1] - 2026-12-02
 

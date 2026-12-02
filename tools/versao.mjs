@@ -9,7 +9,7 @@
 //   node tools/versao.mjs sincronizar           regrava os derivados (ex.: depois de trocar a REF das calculadoras)
 //   node tools/versao.mjs patch|minor|major     nova versão: sobe o número, fecha o "Não lançado" do CHANGELOG
 //   node tools/versao.mjs 1.4.0                 nova versão com número explícito (sempre maior que a atual)
-// Commit, tag e push ficam fora do script (veja README, seção Versionamento).
+// Commit, tag e push ficam fora do script (veja docs/DESENVOLVIMENTO.md, seção Versionamento).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

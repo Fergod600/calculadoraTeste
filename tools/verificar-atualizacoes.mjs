@@ -98,7 +98,7 @@ function lembrarAliquotas() {
   console.log('  - De 2027 em diante a calculadora usa as alíquotas que a tela manda: confira se ainda valem.');
   console.log('  - Alíquotas de referência dependem de resolução do Senado; as do IBS também de cada estado e município.');
   console.log('  - No Simples, os percentuais de CBS/IBS (pCBSSN/pIBSSN) são digitados pelo contador.');
-  console.log('  Detalhes e onde trocar: README, seção "Atenção às alíquotas".');
+  console.log('  Detalhes e onde trocar: docs/DESENVOLVIMENTO.md, seção "Atenção às alíquotas".');
 }
 
 // ------------------------------------------------------------------ verificar
@@ -404,7 +404,7 @@ ${testes ? Object.entries(testes).map(([n, t]) => `- ${t.ok ? '✓' : '✗'} \`$
 
 - [ ] Ler o "o que mudou" da Receita (links acima) e as linhas ⚠ da tabela de valores
 - [ ] Contrato: campo novo obrigatório ou rota removida exige ajuste em \`web/assets/js/mapeamento.js\` / \`gateway/server.mjs\`
-- [ ] **Alíquotas:** conferir se o padrão da tela (ALIQ_PADRAO) e as explicações ainda valem (README, "Atenção às alíquotas")
+- [ ] **Alíquotas:** conferir se o padrão da tela (ALIQ_PADRAO) e as explicações ainda valem (docs/DESENVOLVIMENTO.md, "Atenção às alíquotas")
 - [ ] Revisar a anotação em **Não lançado** do CHANGELOG (escrever o que muda para o contador)
 - [ ] \`node tools/versao.mjs minor\` → commit → tag → push
 `;
