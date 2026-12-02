@@ -117,6 +117,7 @@ e confere layout, contas exibidas, importação, relatório e ataques (XSS, XML 
 | [Guia de desenvolvimento](docs/DESENVOLVIMENTO.md) | quem mexe no código: estrutura, gateway, testes, versionamento, atualização das calculadoras e alíquotas |
 | [CHANGELOG.md](CHANGELOG.md) | o que mudou em cada versão |
 | [TERCEIROS.md](TERCEIROS.md) | licenças dos componentes de terceiros |
+| [CLAUDE.md](CLAUDE.md) | regras fixas para quem trabalha no projeto com o Claude (idioma, versionamento, testes, alíquotas) |
 
 ## Estado do projeto
 
