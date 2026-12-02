@@ -10,6 +10,13 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.9.1] - 2026-12-02
+
+### Corrigido
+- PDF do relatório do cliente: o aviso e o endereço da Conser no rodapé ficam sempre juntos. No Simples com projeção,
+  a última linha do rodapé caía sozinha numa 3ª página. No papel, as barras e a tabela da projeção ficaram mais
+  baixas, e o exemplo do Simples voltou a caber em 2 páginas.
+
 ## [0.9.0] - 2026-11-27
 
 ### Adicionado

@@ -50,5 +50,11 @@
   #apresentacao .comparativo .nota-cmp { display: none !important; }
   #apresentacao .comparativo table td, #apresentacao .comparativo table th { padding-top: 3px; padding-bottom: 3px; }
   #apresentacao .comparativo p { margin-top: 2px; }
+  /* projeção: barras e tabela mais baixas no papel */
+  #apresentacao .projecao table td, #apresentacao .projecao table th { padding-top: 3px; padding-bottom: 3px; }
+  #apresentacao .projecao svg { height: 0.875rem; }
+  #apresentacao .projecao .space-y-1 > * + * { margin-top: 2px; }
+  /* o aviso e o endereço da Conser ficam juntos: nunca uma linha sozinha numa página nova */
+  #apresentacao .relatorio > footer { break-inside: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
