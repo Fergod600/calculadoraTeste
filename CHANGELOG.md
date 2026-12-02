@@ -10,6 +10,18 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.9.3] - 2026-12-02
+
+### Alterado
+- README reorganizado a partir dos READMEs de projetos grandes de contabilidade e tributos (ERPNext, Firefly III,
+  sped-nfe, nfelib, PolicyEngine, entre outros):
+  - topo com a marca, uma frase do que o simulador faz e os links principais;
+  - imagens da tela e do relatório do cliente (`docs/img/`);
+  - bloco "Atualizado com", com as versões das calculadoras, o banco de regras da Receita e a data da verificação;
+  - quadro do que cada regime cobre;
+  - as seções "Para quem é", "De onde vem cada número" (oficial, da nota, informado ou estimado) e
+    "Limitações conhecidas".
+
 ## [0.9.2] - 2026-12-02
 
 ### Alterado

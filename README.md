@@ -1,33 +1,112 @@
-# Simulador da Reforma Tributária (CBS/IBS)
+<p align="center">
+  <img src="web/assets/img/logo-conser.jpg" alt="Conser Contabilidade" width="96">
+</p>
 
-Uma tela web para contadores simularem a **CBS, o IBS e o Imposto Seletivo** de uma venda, usando as
-**calculadoras oficiais da Receita Federal** por trás. O contador informa (ou importa da nota) o que foi
-vendido, e o simulador devolve o imposto item a item, compara com os impostos de hoje, projeta a transição até
-2033 e gera um relatório em PDF para apresentar ao cliente.
+<h1 align="center">Simulador da Reforma Tributária</h1>
+
+<p align="center">
+  CBS, IBS e Imposto Seletivo de uma venda em minutos, calculados pelas calculadoras oficiais da Receita Federal.<br>
+  <a href="docs/MANUAL.md"><strong>Manual de uso</strong></a>
+  ·
+  <a href="exemplos/">Exemplos em PDF</a>
+  ·
+  <a href="CHANGELOG.md">Versões</a>
+  ·
+  <a href="docs/DESENVOLVIMENTO.md">Guia de desenvolvimento</a>
+</p>
 
 > [!IMPORTANT]
 > Projeto independente, **não oficial da Receita Federal**. O resultado é uma estimativa: não é apuração, não é
 > guia de pagamento e não substitui a análise do contador.
 
-**Versão atual:** 0.9.2 (em desenvolvimento) · **Calculadoras oficiais:** Regime Regular 1.7.3 e Simples
-Nacional 1.0.2 · Histórico em [CHANGELOG.md](CHANGELOG.md)
+**Versão atual:** 0.9.3 (em desenvolvimento) · Histórico em [CHANGELOG.md](CHANGELOG.md)
+
+**Atualizado com** (verificado em 02/12/2026):
+
+- calculadora do **Regime Regular 1.7.3** e do **Simples Nacional 1.0.2**, as últimas publicadas pela Receita;
+- banco de regras da Receita **V0074**, de 26/11/2026;
+- Reforma Tributária do Consumo: EC 132/2023 e LC 214/2025.
+
+<p align="center">
+  <img src="docs/img/tela.png" alt="Tela do simulador com a venda de um mercadinho calculada: itens à esquerda e resultado à direita" width="900">
+</p>
+
+## Para quem é
+
+- **Escritórios de contabilidade** que querem mostrar ao cliente, numa conversa, quanto a reforma muda os tributos
+  sobre as vendas dele, com um relatório em PDF para entregar.
+- **Quem está começando no escritório:** a tela foi feita para que um estagiário consiga usar sozinho, com
+  importação da nota, busca do produto pelo nome e tratamento tributário sugerido.
+
+**Não é** emissor de nota fiscal, sistema de apuração ou de escrituração, e não substitui o PGDAS-D nem o SPED.
 
 ## O que ele faz
 
-- **Lucro Presumido e Lucro Real** (2026 a 2028) e **Simples Nacional** (2027 e 2028), com os valores calculados
-  pelas calculadoras oficiais, centavo a centavo.
-- **Três jeitos de informar a venda:** importar o XML da NF-e/NFC-e, colar linhas de uma planilha ou buscar o
-  produto pelo nome ("queijo", "corte de cabelo") ou pelo código NCM/NBS.
-- **Tratamento sugerido por item** (cesta básica, saúde, educação…), conferido na lista oficial da Receita.
-- **Hoje × com a reforma:** quanto a venda paga hoje (PIS, Cofins, IPI, ICMS, ISS) e quanto pagaria com CBS e IBS,
-  com o **crédito das compras** do período.
-- **Projeção de 2026 a 2033**, ano a ano, acompanhando a transição.
-- **Simples Nacional: dentro × fora do DAS**, com o crédito que o comprador aproveita em cada caminho.
-- **Relatório do cliente em PDF (A4)**, planilha para o Excel e XML do grupo IBS/CBS da NF-e.
-- **Simulações salvas no próprio navegador.** Nenhum dado de cliente vai para servidor: as notas importadas
-  também não saem do navegador.
+O contador informa o que foi vendido, de três jeitos:
+- importa o XML da NF-e/NFC-e;
+- cola linhas de uma planilha;
+- busca o produto pelo nome ("queijo") ou pelo código.
 
-O passo a passo de cada tela está no [Manual de uso](docs/MANUAL.md).
+O simulador devolve o tributo de cada item, compara com os impostos de hoje, projeta a transição até 2033 e
+monta o relatório do cliente.
+
+| Recurso | Lucro Presumido e Lucro Real | Simples Nacional |
+|---|---|---|
+| Anos simulados | 2026 a 2028 | 2027 e 2028 |
+| Produtos (NCM) | sim | sim |
+| Serviços (NBS) | sim, pela busca ou pela planilha | não: a calculadora do Simples só calcula mercadorias |
+| Importar XML da NF-e/NFC-e | sim, com a base calculada pela Receita | sim |
+| Tratamento sugerido por item (cesta básica, saúde…) | sim | sim |
+| Imposto Seletivo | sim, pela alíquota | sim, pelo valor já calculado |
+| Hoje × com a reforma | PIS, Cofins, IPI, ICMS e ISS | o DAS |
+| Créditos das compras | sim, hoje e com a reforma | só no caminho "por fora do DAS" |
+| Dentro × fora do DAS | não se aplica | sim, com o crédito que o comprador aproveita |
+| Projeção ano a ano até 2033 | sim | sim, dentro e fora do DAS |
+| Relatório em PDF, planilha do Excel e simulações salvas | sim | sim |
+| XML do grupo IBS/CBS da NF-e | sim, com todos os itens válidos | não |
+
+Nenhum dado de cliente vai para servidor: as simulações e as notas importadas ficam no próprio navegador. O passo a
+passo de cada tela está no [Manual de uso](docs/MANUAL.md).
+
+### O relatório do cliente
+
+<p align="center">
+  <img src="docs/img/relatorio.png" alt="Primeira página do relatório do cliente: uma empresa do Simples, com o DAS de hoje e com a reforma e a comparação dentro × fora do DAS" width="520">
+</p>
+
+Os PDFs completos de um mercadinho no Lucro Presumido e de uma confecção no Simples estão em [`exemplos/`](exemplos).
+
+## De onde vem cada número
+
+| Número | Origem | Tipo |
+|---|---|---|
+| CBS, IBS, Imposto Seletivo, reduções e base de cálculo | Calculadoras oficiais da Receita | **Oficial** |
+| Base de cálculo de um item importado da nota | Rota oficial da Receita para a base da NF-e | **Oficial** |
+| Tratamento sugerido (cClassTrib) | Lista oficial da Receita; o contador confirma | **Oficial** |
+| Créditos de CBS e IBS das compras | Calculadora oficial, como se fosse a venda do fornecedor | **Oficial** |
+| Impostos de hoje com nota (PIS, Cofins, ICMS, ISS, IPI) | O XML da nota | **Da nota** |
+| Impostos de hoje sem nota | Regime de PIS/Cofins e ICMS/ISS % informados na tela | **Estimado** |
+| DAS de hoje e a CBS/IBS dentro do DAS | Alíquota efetiva e partilhas do extrato do PGDAS-D, digitadas pelo contador | **Informado** |
+| Crédito de PIS/Cofins das compras no Lucro Real | 9,25% sobre a compra sem o ICMS, ou o valor informado | **Estimado** |
+| Alíquotas de 2027 em diante | Padrão da tela: CBS 8,8% e IBS 0,05% + 0,05%, ainda não oficiais | **Informado** |
+| IBS de 2029 a 2033 na projeção | Referência de 17,7%, uma estimativa; a oficial ainda será fixada | **Estimado** |
+
+A tela nunca calcula tributo por conta própria: ela só soma e compara valores que as calculadoras devolveram.
+
+## Limitações conhecidas
+
+- **Impostos de hoje estimados** não tratam substituição tributária, DIFAL, produtos monofásicos, ISS fixo nem
+  benefícios fiscais. Esses itens só ficam exatos com a nota importada ou com os valores digitados no item.
+- **Nota de serviço (NFS-e) não é importada:** os serviços entram pela busca ou pela planilha.
+- **Simples Nacional:** só mercadorias, só 2027 e 2028. A projeção mantém a faixa e a partilha do DAS de hoje
+  em todos os anos.
+- **Compra de fornecedor do Simples** não gera crédito de CBS/IBS na conta, porque a nota não informa o valor
+  pago no DAS dele. A tela avisa.
+- **Item recusado pela calculadora** fica fora do total, que passa a ser parcial. A tela marca o item e explica o
+  motivo.
+- **Simulações ficam só neste navegador.** Limpar os dados do navegador apaga as simulações; faça a cópia de
+  segurança em "Simulações salvas".
+- **Só computador:** a tela pede pelo menos 1024 px de largura.
 
 ## Como funciona
 
@@ -43,9 +122,8 @@ navegador ──► nginx (web/) ──► gateway de validação ──► api-
 | `gateway` | Node puro, sem dependências. Barra entradas que gerariam documento fiscal rejeitado e impõe limites |
 | `web` | nginx servindo a tela (HTML, Tailwind e JavaScript puro, sem framework) |
 
-O simulador **não calcula tributo por conta própria**. Todo valor de CBS, IBS e Seletivo vem das calculadoras da
-Receita, e a tela só soma e compara valores já devolvidos por elas. Os endpoints de observabilidade permitem que um
-item com erro não derrube a operação inteira: ele aparece marcado, e o total vira parcial.
+Os endpoints de observabilidade das calculadoras permitem que um item com erro não derrube a operação inteira: ele
+aparece marcado, e o total vira parcial.
 
 ## Começando
 
@@ -84,7 +162,7 @@ de 75 migrações) e compila as duas calculadoras. Depois, abra **http://localho
 ### Experimentar sem dados reais
 
 Na tela, o botão **Ver um exemplo pronto** carrega uma simulação completa. A pasta [`exemplos/`](exemplos) traz
-notas fiscais **fictícias** para testar a importação e dois relatórios em PDF gerados com os exemplos prontos.
+notas fiscais **fictícias** para testar a importação, inclusive notas de compra, e os dois relatórios em PDF.
 
 ## Segurança
 
@@ -122,7 +200,8 @@ e confere layout, contas exibidas, importação, relatório e ataques (XSS, XML 
 ## Estado do projeto
 
 Em desenvolvimento (versões 0.x). A interface atual é a **edição Conser Contabilidade**, com a marca do escritório:
-logo, cores azul-marinho e cobre, fonte Archivo e endereço no rodapé. A versão 1.0.0 fica reservada para quando o produto estiver pronto para o uso diário.
+logo, cores azul-marinho e cobre, fonte Archivo e endereço no rodapé. A versão 1.0.0 fica reservada para quando o
+produto estiver pronto para o uso diário.
 
 As calculadoras da Receita ganham versão nova com frequência. O script `tools/verificar-atualizacoes.mjs` acompanha
 essas versões e prepara a troca, mas **nenhum script detecta mudança de alíquota**: veja

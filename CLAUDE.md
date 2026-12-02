@@ -36,7 +36,8 @@ começando pela Conser Contabilidade (Caicó/RN).
 - Para lançar:
   1. As duas baterias passam sem falhas.
   2. `node tools/versao.mjs patch|minor`.
-  3. Atualize **à mão** a linha "Versão atual" do README. O script não faz isso.
+  3. Atualize **à mão** a linha "Versão atual" do README e, se as calculadoras mudaram, o bloco "Atualizado com"
+     (versões, banco de regras e data da verificação). O script não faz isso.
   4. Commit `Versão X.Y.Z: resumo`, tag anotada `vX.Y.Z`, `git push origin main vX.Y.Z`.
   5. `gh release create vX.Y.Z --prerelease` com a seção da versão no CHANGELOG.
 

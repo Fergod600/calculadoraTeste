@@ -181,7 +181,10 @@ primeira versão pronta para o escritório usar no dia a dia. Ela é lançada co
    `VERSION`, fecha o **Não lançado** com a data de hoje e regrava `web/assets/js/versao.js` e `web/package.json`.
    Ele recusa lançar com o **Não lançado** vazio.
 3. Rode as duas baterias (`node tests/simulacoes.mjs` e `node tests/interface.mjs`). Elas precisam passar sem falhas.
-4. Faça o commit `Versão X.Y.Z`, crie a tag `vX.Y.Z` e envie ao GitHub com `git push origin main vX.Y.Z`.
+4. No README, atualize à mão a linha **Versão atual** e, se as calculadoras mudaram, o bloco **Atualizado com**
+   (versões, banco de regras e a data da verificação, que `node tools/verificar-atualizacoes.mjs` mostra).
+   O script de versão não mexe no README.
+5. Faça o commit `Versão X.Y.Z`, crie a tag `vX.Y.Z` e envie ao GitHub com `git push origin main vX.Y.Z`.
 
 Rodar `node tools/versao.mjs` sem argumento só confere se tudo está coerente. A bateria da interface também faz essa conferência.
 
