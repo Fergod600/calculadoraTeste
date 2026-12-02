@@ -77,5 +77,8 @@ A tabela completa está em
 - Classe nova do Tailwind só aparece depois de recompilar o CSS:
   `cd web; npx tailwindcss -i src/tailwind.css -o assets/css/site.css --minify`.
 - Ao inserir texto com `String.replace`, `$$` vira `$`: use `split/join` ou uma função de substituição.
+- **Não use `puppeteer.launch` com o Edge desta máquina.** O `msedge.exe` reabre o navegador em outro processo e
+  sai na hora; o launch acusa falha e deixa um Edge órfão a cada tentativa. Abra o navegador como faz
+  `abrirNavegador()` em `tests/interface.mjs` (porta e perfil próprios, `puppeteer.connect`) e feche com `nav.close()`.
 - Nada de dado real de cliente no repositório: as notas em `exemplos/` são fictícias.
 - Não commitar segredos nem `.env`.

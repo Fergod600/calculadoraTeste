@@ -18,10 +18,10 @@
 //   compras      créditos das compras: contas, XML de compra (regular e Simples), comparativo, Real, projeção
 //   salvas       simulações salvas (salvar, status, lista, busca, abrir, excluir, arquivo), planilha CSV, dados corrompidos
 import puppeteer from 'puppeteer-core';
-import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
@@ -48,7 +48,23 @@ const aleatorio = () => { rnd = (rnd * 1664525 + 1013904223) >>> 0; return rnd /
 const escolher = (l) => l[Math.floor(aleatorio() * l.length)];
 
 // ------------------------------------------------------------------ navegador
-const nav = await puppeteer.launch({ executablePath: NAVEGADOR, headless: true });
+// O Edge deste Windows reabre o navegador em outro processo e o msedge.exe chamado sai na hora (código 0).
+// O puppeteer.launch acompanha esse primeiro processo, acha que o navegador não abriu e deixa um Edge órfão.
+// Por isso a bateria abre o navegador ela mesma, numa porta e num perfil próprios, e conecta pela porta:
+// funciona com o navegador reabrindo ou não, e o nav.close() do fim fecha o navegador de verdade.
+async function abrirNavegador() {
+  const perfil = mkdtempSync(join(tmpdir(), 'bateria-interface-'));
+  const porta = 9400 + Math.floor(Math.random() * 400);
+  const args = puppeteer.defaultArgs({ headless: true }).filter((a) => a !== 'about:blank');
+  spawn(NAVEGADOR, [...args, `--remote-debugging-port=${porta}`, `--user-data-dir=${perfil}`, 'about:blank'], { detached: true, stdio: 'ignore' }).unref();
+  const url = `http://127.0.0.1:${porta}`;
+  for (let i = 0; i < 60; i++) {
+    try { if ((await fetch(`${url}/json/version`)).ok) return { nav: await puppeteer.connect({ browserURL: url, defaultViewport: null }), perfil }; } catch { /* ainda subindo */ }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`o navegador não respondeu na porta ${porta} (${NAVEGADOR})`);
+}
+const { nav, perfil: perfilNavegador } = await abrirNavegador();
 let pagina;
 let errosJs = [];
 let pedidos = [];   // POSTs para as calculadoras: { url, corpo }
@@ -1171,6 +1187,10 @@ for (const g of GRUPOS) {
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }
 }
 await nav.close();
+// o perfil temporário fica preso por alguns instantes depois de fechar o navegador
+for (let i = 0; i < 10; i++) {
+  try { rmSync(perfilNavegador, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 500)); }
+}
 
 console.log('');
 for (const g of GRUPOS) {
