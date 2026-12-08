@@ -80,5 +80,8 @@ A tabela completa está em
 - **Não use `puppeteer.launch` com o Edge desta máquina.** O `msedge.exe` reabre o navegador em outro processo e
   sai na hora; o launch acusa falha e deixa um Edge órfão a cada tentativa. Abra o navegador como faz
   `abrirNavegador()` em `tests/interface.mjs` (porta e perfil próprios, `puppeteer.connect`) e feche com `nav.close()`.
+- **Link de demonstração** (`node tools/demo.mjs ligar`): o endereço muda a cada vez que liga. A senha fica em
+  `docker/acesso/`, fora do git: nunca a mostre no chat nem a commite. Regra nova de segurança do nginx vai em
+  `docker/site.conf`, que vale para a porta local e para a porta com senha.
 - Nada de dado real de cliente no repositório: as notas em `exemplos/` são fictícias.
 - Não commitar segredos nem `.env`.

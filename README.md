@@ -19,7 +19,7 @@
 > Projeto independente, **não oficial da Receita Federal**. O resultado é uma estimativa: não é apuração, não é
 > guia de pagamento e não substitui a análise do contador.
 
-**Versão atual:** 0.9.3 (em desenvolvimento) · Histórico em [CHANGELOG.md](CHANGELOG.md)
+**Versão atual:** 0.10.0 (em desenvolvimento) · Histórico em [CHANGELOG.md](CHANGELOG.md)
 
 **Atualizado com** (verificado em 02/12/2026):
 
@@ -156,6 +156,8 @@ de 75 migrações) e compila as duas calculadoras. Depois, abra **http://localho
 - Por segurança, o site só abre no próprio computador (`127.0.0.1:8000`). Para abrir na rede local, troque a
   porta do serviço `web` no `docker-compose.yml` por `"8000:80"`.
 - Para publicar em outro endereço, troque também `APP_CORS_ALLOWED_ORIGINS` no `docker-compose.yml`.
+- Para alguém usar **do computador dele**, com senha, por um link provisório: `node tools/demo.mjs ligar`.
+  Veja [Demonstração pela internet](docs/DESENVOLVIMENTO.md#demonstração-pela-internet).
 - O Swagger das calculadoras fica fechado. Para usá-lo em desenvolvimento, ponha `GW_DOCUMENTACAO: "1"` no
   `environment` do `gateway` e acesse `http://localhost:8000/rg/swagger-ui.html`.
 

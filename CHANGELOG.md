@@ -10,6 +10,22 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.10.0] - 2026-12-08
+
+### Adicionado
+- **Demonstração pela internet:** outra pessoa pode usar o simulador do computador dela, por um link
+  provisório com usuário e senha, enquanto o sistema roda nesta máquina.
+  - `node tools/demo.mjs ligar` sobe o link, confere que ele pede senha e grava a mensagem pronta para enviar.
+  - `desligar` derruba só o link; `senha` troca a senha.
+  - O link muda a cada vez que liga.
+  - A senha fica fora do repositório.
+- Bateria da interface: grupo `acesso`, com 21 casos. Cobre a porta com senha, as recusas sem senha, os mesmos
+  cabeçalhos de segurança e o exemplo pronto calculado pelo navegador, que também pode rodar pelo link público.
+
+### Alterado
+- As regras de segurança do nginx passaram para `docker/site.conf`, que vale para o uso local e para o link com
+  senha.
+
 ## [0.9.3] - 2026-12-02
 
 ### Alterado

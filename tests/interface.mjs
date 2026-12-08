@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
-const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,layout,salvas,comparativo,projecao,compras,foradas,projecaosn').split(',');
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,acesso,layout,salvas,comparativo,projecao,compras,foradas,projecaosn').split(',');
 const SEMENTE = Number(process.env.SEMENTE || 20261125);
 const NAVEGADOR = process.env.NAVEGADOR || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -1179,9 +1179,72 @@ async function grupoProjecaoSN() {
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
+// ------------------------------------------------------------------ acesso
+// Porta com senha (a mesma por onde entra o túnel da demonstração pela internet: tools/demo.mjs).
+async function grupoAcesso() {
+  const G = 'acesso';
+  const BASE_SENHA = process.env.BASE_SENHA || 'http://localhost:8001';
+  const arqSenha = fileURLToPath(new URL('../docker/acesso/senha.txt', import.meta.url));
+  const senha = existsSync(arqSenha) ? (readFileSync(arqSenha, 'utf8').match(/^senha: (.+)$/m) || [])[1] : '';
+  const basic = (u, s) => ({ Authorization: `Basic ${Buffer.from(`${u}:${s}`).toString('base64')}` });
+  const OBS = '/rg/calculadora/observabilidade/regime-geral';
+
+  const sem = await fetch(`${BASE_SENHA}/`);
+  registrar(G, 'sem senha: pede login (401)', sem.status === 401 && /Basic/.test(sem.headers.get('www-authenticate') || ''), `${sem.status} ${sem.headers.get('www-authenticate')}`);
+  registrar(G, 'tela de login não revela a versão do servidor', !/\d/.test(sem.headers.get('server') || ''), sem.headers.get('server'));
+  const errada = await fetch(`${BASE_SENHA}/`, { headers: basic('conser', 'senha-errada-123') });
+  registrar(G, 'senha errada: 401', errada.status === 401, String(errada.status));
+  const outro = await fetch(`${BASE_SENHA}/`, { headers: basic('admin', senha || 'x') });
+  registrar(G, 'usuário errado com a senha certa: 401', outro.status === 401, String(outro.status));
+  const calc = await fetch(BASE_SENHA + OBS, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"itens":[]}' });
+  registrar(G, 'sem senha não chega à calculadora (POST 401)', calc.status === 401, String(calc.status));
+  registrar(G, 'sem senha não lê dados abertos (401)', (await fetch(`${BASE_SENHA}/rg/calculadora/dados-abertos/ufs`)).status === 401, '');
+  registrar(G, 'sem senha não baixa o índice de produtos (401)', (await fetch(`${BASE_SENHA}/assets/data/produtos.json`)).status === 401, '');
+
+  const local = await fetch(`${BASE}/`);
+  registrar(G, 'uso local (porta 8000) continua sem senha', local.status === 200 && !local.headers.get('www-authenticate'), String(local.status));
+  registrar(G, 'a senha não é servida pelo site', (await fetch(`${BASE}/docker/acesso/senha.txt`)).status === 404 && (await fetch(`${BASE_SENHA}/docker/acesso/senha.txt`, { headers: basic('conser', senha || 'x') })).status === 404, '');
+  let ignorada = false;
+  try { ignorada = execFileSync('git', ['check-ignore', 'docker/acesso/senha.txt', 'docker/acesso/.htpasswd'], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' }).trim().split('\n').length === 2; } catch { /* não ignorada */ }
+  registrar(G, 'a senha e o .htpasswd ficam fora do git', ignorada, '');
+
+  if (!senha) {
+    console.log('  · [acesso] sem docker/acesso/senha.txt: casos com a senha certa pulados (rode "node tools/demo.mjs senha")');
+    return;
+  }
+  const H = basic('conser', senha);
+  const ok = await fetch(`${BASE_SENHA}/`, { headers: H });
+  registrar(G, 'senha certa: abre a tela (200)', ok.status === 200 && /<html/i.test(await ok.text()), String(ok.status));
+  const cab = ['content-security-policy', 'x-content-type-options', 'x-frame-options', 'referrer-policy', 'permissions-policy', 'cross-origin-opener-policy', 'cache-control'];
+  const dif = cab.filter((k) => (ok.headers.get(k) || '') !== (local.headers.get(k) || '') || !ok.headers.get(k));
+  registrar(G, 'com senha: mesmos cabeçalhos de segurança da porta 8000', !dif.length, dif.join(', '));
+  for (const p of ['/.env', '/package.json', '/src/tailwind.css', '/rg/api-docs', '/rg/swagger-ui.html']) {
+    const s = (await fetch(BASE_SENHA + p, { headers: H })).status;
+    registrar(G, `com senha, continua fechado: ${p}`, [400, 404].includes(s), String(s));
+  }
+  registrar(G, 'com senha: dados abertos e índice de produtos abrem', (await fetch(`${BASE_SENHA}/rg/calculadora/dados-abertos/ufs`, { headers: H })).status === 200 && (await fetch(`${BASE_SENHA}/assets/data/produtos.json`, { headers: H })).status === 200, '');
+  const del = (await fetch(BASE_SENHA + OBS, { method: 'DELETE', headers: H })).status;
+  registrar(G, 'com senha: método DELETE recusado (405)', del === 405, String(del));
+
+  // No navegador, como o sócio vai usar: login, exemplo pronto, cálculo na calculadora oficial
+  await novaPagina();
+  await pagina.authenticate({ username: 'conser', password: senha });
+  await pagina.goto(`${BASE_SENHA}/`, { waitUntil: 'load' });
+  await pagina.evaluate(() => localStorage.clear());
+  await pagina.reload({ waitUntil: 'load' });
+  await esperarTela();
+  await pagina.click('#btn-exemplo'); await esperarTela(); await espera(1500);
+  const ps = obs(await calcularNaTela());
+  const api = respostas[new URL(ps[0]?.url || `${BASE_SENHA}/x`).pathname];
+  registrar(G, 'no navegador, com senha: o exemplo pronto vai à calculadora e volta calculado',
+    ps.length === 1 && ps[0].url.startsWith(BASE_SENHA) && (api?.objetos || []).length === ps[0].corpo.itens.length && (api.objetos || []).every((o) => /CALCULO_SIMULADO|CALCULADO/.test(o.estadoItem || '')),
+    JSON.stringify((api?.objetos || []).map((o) => o.estadoItem)));
+  registrar(G, 'no navegador, com senha: sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+}
+
 // ------------------------------------------------------------------ execução
 const inicio = Date.now();
-const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao, compras: grupoCompras, foradas: grupoForaDAS, projecaosn: grupoProjecaoSN };
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, acesso: grupoAcesso, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao, compras: grupoCompras, foradas: grupoForaDAS, projecaosn: grupoProjecaoSN };
 for (const g of GRUPOS) {
   if (!mapa[g]) continue;
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }
