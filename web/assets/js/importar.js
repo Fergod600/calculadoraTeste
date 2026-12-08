@@ -116,6 +116,29 @@ export async function baseOficial(item, ano) {
   return { base: r.corpo.baseCalculo, composicao: partes.join(' ') };
 }
 
+/**
+ * Base de CBS/IBS de um valor digitado (venda ou compra), pela calculadora oficial
+ * (POST /base-calculo/base-calculo-unificada). Valores em centavos. A calculadora tira da base o ICMS e o
+ * ISS (2026 a 2032) e o PIS/Cofins (só 2026); o IPI fica fora do valor do produto e não entra.
+ * O tipo de documento é obrigatório na calculadora e não muda a base: sem NF-e/NFC-e escolhida, vai NF-e.
+ * Sem nada a tirar, a base é o próprio valor e não há chamada.
+ */
+export async function baseDigitada({ servico = false, valor, icms = 0, iss = 0, pis = 0, cofins = 0 }, ano, tpDoc) {
+  const reais = (c) => Math.round(c) / 100;
+  const pc = ano < 2027 ? pis + cofins : 0;
+  const icmsIss = ano <= 2032 ? icms + iss : 0;
+  if (!(icmsIss + pc)) return reais(valor);
+  const corpo = {
+    anoFatoGerador: ano, tipoDocumento: /^(55|65)$/.test(String(tpDoc)) ? Number(tpDoc) : 55,
+    natureza: servico ? 'SERVICO' : 'BEM', vProd: reais(valor),
+    ...(icmsIss && icms ? { vICMS: reais(icms) } : {}), ...(icmsIss && iss ? { vISSQN: reais(iss) } : {}),
+    ...(pc && pis ? { vPIS: reais(pis) } : {}), ...(pc && cofins ? { vCOFINS: reais(cofins) } : {}),
+  };
+  const r = await chamar(`${API.rg}/base-calculo/base-calculo-unificada`, { method: 'POST', body: JSON.stringify(corpo) });
+  if (!r.ok || typeof r.corpo?.baseRG !== 'number') throw new Error(r.corpo?.detail || `HTTP ${r.status}`);
+  return r.corpo.baseRG;
+}
+
 /** Receita do item no Simples: valor da operação (produto + frete + seguro/outras − desconto). */
 export function receitaSimples(item) {
   return r2(item.vProd + item.vFrete + item.vSeg + item.vOutro - item.vDesc);

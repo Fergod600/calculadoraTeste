@@ -3,6 +3,7 @@
 // do total sobre a base, para leitura.
 import { infoEstado, resumoItemRG, resumoItemSN, totaisRG, totaisSN } from './mapeamento.js';
 import { VERSAO, CALCULADORAS } from './versao.js';
+import { valorBR } from './formato.js';
 
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const centavos = (v) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? 0 : Math.round(Number(v) * 100));
@@ -37,17 +38,23 @@ function motivoSimples(r) {
   return 'Não foi possível calcular este item agora.';
 }
 
-export function relatorioRG(res, csts) {
+const REGIME_RG = { presumido: 'Lucro Presumido', real: 'Lucro Real' };
+
+/** @param regimeHoje 'presumido' | 'real' | '' (do comparativo; sem ele, o rótulo genérico do regime regular) */
+export function relatorioRG(res, csts, regimeHoje = res.cab?.hojeRegime) {
   const t = totaisRG(res.interp.bruto) || {};
   const base = centavos(t['Base CBS/IBS']), cbs = centavos(t.CBS), ibs = centavos(t.IBS), is = centavos(t['Imposto Seletivo']);
   const temIS = t['Imposto Seletivo'] !== undefined && t['Imposto Seletivo'] !== null;
   const linhas = [];
   const fora = [];
+  let venda = 0;
   for (const r of res.interp.itens) {
     const it = res.itensEnviados[r.indice];
     if (!r.tribCalc) { fora.push(`<li><b>${nomeItem(it, res.indices[r.indice])}</b>: ${motivoSimples(r)}</li>`); continue; }
     const s = resumoItemRG(r.tribCalc);
     const bc = centavos(s.vBC), c = centavos(s.vCBS), i = centavos(s.vIBS), v = centavos(s.vIS);
+    // Valor da venda: o digitado (com ICMS/ISS dentro) ou o da nota; sem eles, a própria base.
+    venda += centavos(valorBR(it.valorDigitado)) || centavos(valorBR(it.valorVenda)) || bc;
     const trat = tratamento(it.cClassTrib, csts);
     linhas.push(`
       <tr class="border-b border-slate-200">
@@ -63,17 +70,19 @@ export function relatorioRG(res, csts) {
   const c = res.cab;
   return {
     destaque: `
-      <p class="text-sm text-slate-600">Em uma venda de <b class="text-navy-800">${reais(base)}</b>, os novos tributos sobre o consumo ficariam assim:</p>
+      <p class="text-sm text-slate-600">${venda > base
+        ? `Em vendas de <b class="text-navy-800">${reais(venda)}</b> (base da CBS/IBS de <b class="text-navy-800">${reais(base)}</b>, sem o ICMS/ISS), os novos tributos ficariam assim:`
+        : `Em uma venda de <b class="text-navy-800">${reais(base)}</b>, os novos tributos sobre o consumo ficariam assim:`}</p>
       <div class="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded border border-navy-100 bg-navy-100 ${temIS ? 'md:grid-cols-4' : 'md:grid-cols-3'}">
         <div class="bg-white p-3"><div class="text-xs text-slate-500">CBS (federal)</div><div class="text-xl font-bold text-navy-800">${reais(cbs)}</div></div>
         <div class="bg-white p-3"><div class="text-xs text-slate-500">IBS (estado e município)</div><div class="text-xl font-bold text-navy-800">${reais(ibs)}</div></div>
         ${temIS ? `<div class="bg-white p-3"><div class="text-xs text-slate-500">Imposto Seletivo</div><div class="text-xl font-bold text-navy-800">${reais(is)}</div></div>` : ''}
-        <div class="col-span-2 bg-navy-800 p-3 text-white md:col-span-1"><div class="text-xs text-navy-200">CBS + IBS sobre a venda</div><div class="text-xl font-bold">${porcento(cbs + ibs, base)}</div></div>
+        <div class="col-span-2 bg-navy-800 p-3 text-white md:col-span-1"><div class="text-xs text-navy-200">CBS + IBS sobre a ${venda > base ? 'base' : 'venda'}</div><div class="text-xl font-bold">${porcento(cbs + ibs, base)}</div></div>
       </div>`,
     tabela: `
       <table class="w-full text-sm">
         <thead><tr class="border-b-2 border-navy-800 text-xs uppercase tracking-wide text-navy-800">
-          <th>Produto ou serviço</th><th class="num">Valor</th><th class="num">CBS</th><th class="num">IBS</th>${temIS ? '<th class="num">Seletivo</th>' : ''}<th class="num">Carga</th>
+          <th>Produto ou serviço</th><th class="num">Base</th><th class="num">CBS</th><th class="num">IBS</th>${temIS ? '<th class="num">Seletivo</th>' : ''}<th class="num">Carga</th>
         </tr></thead>
         <tbody>${linhas.join('')}</tbody>
         <tfoot><tr class="font-semibold text-navy-800">
@@ -88,7 +97,7 @@ export function relatorioRG(res, csts) {
       '<b>Carga</b> é quanto CBS + IBS representam sobre o valor de cada item. Itens com redução prevista em lei (como os da cesta básica) aparecem com carga menor ou zero.',
       simulado ? `As alíquotas de 2027 em diante ainda serão confirmadas oficialmente. Esta simulação usa CBS de <b>${aliqBR(c.aliqCbs)}%</b>, IBS estadual de <b>${aliqBR(c.aliqIbsUf)}%</b> e IBS municipal de <b>${aliqBR(c.aliqIbsMun)}%</b>, salvo quando indicado outro valor no item.` : '',
     ].filter(Boolean),
-    regime: 'Lucro Presumido ou Real (regime regular)',
+    regime: REGIME_RG[regimeHoje] ? `${REGIME_RG[regimeHoje]} (regime regular)` : 'Regime regular (Lucro Presumido ou Real)',
   };
 }
 
@@ -302,7 +311,7 @@ export function comparativoHTML(cmp, { cliente = false } = {}) {
   }
   const avisos = cliente ? [] : [
     cmp.estimados && cmp.semPisCofins ? 'PIS/Cofins de hoje não informado: escolha o regime em "Impostos de hoje" para comparar.' : '',
-    cmp.semICMSISS ? 'ICMS e ISS de hoje não informados. A diferença não muda (eles continuam iguais até 2028), mas a carga total aparece menor que a real.' : '',
+    cmp.semICMSISS ? 'Falta o ICMS (produtos) ou o ISS (serviços) de hoje em "Impostos de hoje": sem ele, a base da CBS/IBS fica com o imposto dentro, a carga de hoje aparece menor que a real e a projeção não é feita.' : '',
     !cr ? 'Sem compras informadas: o quadro mostra só os tributos sobre as vendas. Informe as compras do período para descontar os créditos.' : '',
     cmp.estimados ? 'Itens com benefício hoje (cesta básica com PIS/Cofins zero, monofásico, substituição tributária) ficam exatos importando a nota ou informando os impostos em "Mais opções do item".' : '',
   ].filter(Boolean);
@@ -322,15 +331,36 @@ export function comparativoHTML(cmp, { cliente = false } = {}) {
       </table>
       <p class="mt-2 text-[11px] leading-snug text-slate-500">${cmp.base && cmp.base !== cmp.venda ? `O valor da venda (${reais(cmp.venda)}) inclui impostos que não entram na base da CBS/IBS (${reais(cmp.base)}), como ICMS e IPI. ` : ''}Impostos de hoje: ${origem.join('; ')}. ${cr ? `Créditos de ${cr.usadas} ${cr.usadas === 1 ? 'compra' : 'compras'}${cr.simples ? ` (${cr.simples} de fornecedor do Simples, sem crédito de CBS/IBS na conta)` : ''}${cr.fora ? `; ${cr.fora} fora da conta` : ''}.` : 'Os dois lados não descontam créditos de compras.'}</p>
       ${avisos.length ? `<ul class="mt-2 list-disc space-y-0.5 pl-5 text-xs text-amber-800">${avisos.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${cliente && cmp.semICMSISS ? '<p class="mt-1 text-[11px] text-slate-500">Os valores de hoje não incluem ICMS e ISS, que não foram informados nesta simulação.</p>' : ''}
     </div>`;
 }
 
-export function htmlApresentacao(res, cliente, csts, cmp = null, projecao = '') {
+/**
+ * Resumo do topo do relatório (regime regular com comparativo): quanto a venda paga hoje, no ano simulado e,
+ * com a projeção, em 2033. É a resposta que o cliente procura primeiro.
+ */
+function resumoTopo(cmp, total2033) {
+  const card = (titulo, valor, base, dif, escuro = false) => `
+    <div class="rounded-md border ${escuro ? 'border-navy-800 bg-navy-800 text-white' : 'border-slate-200 bg-white'} p-3">
+      <p class="text-[11px] font-medium uppercase tracking-wide ${escuro ? 'text-white/70' : 'text-slate-500'}">${titulo}</p>
+      <p class="mt-0.5 text-xl font-bold tabular-nums">${reais(valor)}</p>
+      <p class="text-xs ${escuro ? 'text-white/80' : 'text-slate-500'}">${porcento(valor, base)} da venda${dif ? ` · <b class="${escuro ? '' : dif > 0 ? 'text-red-700' : 'text-emerald-700'}">${dif > 0 ? '+' : '−'}${reais(Math.abs(dif))}</b>` : ''}</p>
+    </div>`;
+  const cards = [card('Hoje', cmp.totalHoje, cmp.venda, 0)];
+  if (!cmp.teste) cards.push(card(`Em ${cmp.ano}`, cmp.totalAno, cmp.venda, cmp.totalAno - cmp.totalHoje, total2033 === null));
+  if (total2033 !== null && cmp.ano !== 2033) cards.push(card('Em 2033 (reforma completa)', total2033, cmp.venda, total2033 - cmp.totalHoje, true));
+  return `
+    <p class="text-xs font-semibold uppercase tracking-wide text-navy-800">Tributos sobre o consumo desta venda de ${reais(cmp.venda)}</p>
+    <div class="mt-2 grid gap-2 ${['grid-cols-1', 'grid-cols-2', 'grid-cols-3'][cards.length - 1]}">${cards.join('')}</div>`;
+}
+
+export function htmlApresentacao(res, cliente, csts, cmp = null, projecao = '', total2033 = null) {
   const rg = res.modo === 'rg';
-  const r = rg ? relatorioRG(res, csts) : relatorioSN(res);
+  const r = rg ? relatorioRG(res, csts, cmp?.regime) : relatorioSN(res);
   const cli = cliente;
   const emitido = res.emitidoEm.toLocaleDateString('pt-BR');
   const mostraCmp = cmp && cmp.venda > 0 && !cmp.incompleto && !cmp.semCalculoFora;
+  const topo = rg && mostraCmp ? resumoTopo(cmp, total2033) : '';
   return `
     <div class="nao-imprime mx-auto mb-3 flex max-w-[820px] flex-wrap items-center justify-end gap-2">
       <span class="mr-auto text-sm text-white/80">Prévia do relatório. Use "Salvar PDF" e escolha <b>Salvar como PDF</b> na impressora.</span>
@@ -358,6 +388,8 @@ export function htmlApresentacao(res, cliente, csts, cmp = null, projecao = '') 
           ${cli.cnpj ? `CNPJ ${esc(cli.cnpj)} · ` : ''}${esc(r.regime)} · operação simulada em ${esc(dataBR(res.cab.data))}
         </p>
       </section>
+
+      ${topo ? `<section class="mt-6 quebra-evitar">${topo}</section>` : ''}
 
       <section class="mt-6 quebra-evitar">${r.destaque}</section>
 

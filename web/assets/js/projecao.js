@@ -35,16 +35,35 @@ export const referenciaValida = (v) => { const n = num(v); return n !== null && 
 
 /**
  * Calcula 2027 a 2033 na calculadora oficial, com os itens que entraram no cálculo.
- * deps: { chamar, payloadRG, interpretar, resumoItemRG, url }
+ * deps: { chamar, payloadRG, interpretar, resumoItemRG, url, hoje?, icmsCompras? }
+ *   hoje: Map índice do item → impostos de hoje em centavos ({ icms, iss, pis, cofins }), do comparativo;
+ *   icmsCompras: ICMS (centavos) de cada compra enviada, na mesma ordem de res.compras.enviadas.
+ * A base de CBS/IBS acompanha o ano: o ICMS/ISS que sai da base encolhe de 2029 a 2032 e some em 2033, e o
+ * PIS/Cofins só sai da base em 2026. A base do cálculo vale para o ano simulado; nos outros anos ela é
+ * corrigida pela diferença do que sai dela (a mesma conta da calculadora oficial de base).
  */
+export function baseNoAno(base, anoCalc, ano, h, parteNoAno = RESTA_ICMS_ISS[ano] ?? 0) {
+  if (!h) return base;
+  const saiCalc = anoCalc <= 2032 ? 1 : 0; // a base do cálculo tirou o ICMS/ISS de hoje inteiro (até 2032)
+  const pc = (h.pis || 0) + (h.cofins || 0);
+  const delta = Math.round(((h.icms || 0) + (h.iss || 0)) * (saiCalc - parteNoAno))
+    + (anoCalc < 2027 ? pc : 0) - (ano < 2027 ? pc : 0);
+  if (!delta) return base;
+  return (Math.max(0, Math.round(Number(base) * 100) + delta) / 100).toFixed(2);
+}
+
 export async function calcularProjecao(res, cab, referencia, deps) {
   const validos = res.interp.itens.filter((r) => r.tribCalc);
   const itens = validos.map((r) => res.itensEnviados[r.indice]);
   const servico = itens.some((x) => String(x.nbs || '').trim());
+  const anoCalc = Number(String(res.cab.data).slice(0, 4));
   const anos = {};
   await Promise.all(ANOS.filter((a) => a >= 2027).map(async (ano) => {
     const ibs = ibsDoAno(ano, cab, referencia);
-    const itensAno = itens.map((x) => ({ ...x, aliqIbsUf: ibs.uf, aliqIbsMun: ibs.mun }));
+    const itensAno = itens.map((x, i) => {
+      const base = baseNoAno(x.baseCalculo, anoCalc, ano, deps.hoje?.get(validos[i].indice));
+      return { ...x, baseCalculo: base, ...(x.usaIS ? { isBase: base } : {}), aliqIbsUf: ibs.uf, aliqIbsMun: ibs.mun };
+    });
     const cabAno = { ...res.cab, data: `${ano}${String(res.cab.data).slice(4)}`, ...(servico ? { tpDoc: '' } : {}) };
     const r = await deps.chamar(deps.url, { method: 'POST', body: JSON.stringify(deps.payloadRG(cabAno, itensAno)) });
     if (!r.ok || !r.corpo || typeof r.corpo !== 'object') throw new Error(`a calculadora não respondeu para ${ano} (HTTP ${r.status})`);
@@ -53,7 +72,10 @@ export async function calcularProjecao(res, cab, referencia, deps) {
     let creditos = null;
     const compras = res.compras?.enviadas || [];
     if (compras.length) {
-      const comprasAno = compras.map((x) => ({ ...x, aliqIbsUf: ibs.uf, aliqIbsMun: ibs.mun }));
+      const comprasAno = compras.map((x, i) => ({
+        ...x, baseCalculo: baseNoAno(x.baseCalculo, anoCalc, ano, deps.icmsCompras ? { icms: deps.icmsCompras[i] || 0 } : null),
+        aliqIbsUf: ibs.uf, aliqIbsMun: ibs.mun,
+      }));
       const rc = await deps.chamar(deps.url, { method: 'POST', body: JSON.stringify(deps.payloadRG({ ...cabAno, tpDoc: '' }, comprasAno)) });
       if (!rc.ok || !rc.corpo || typeof rc.corpo !== 'object') throw new Error(`a calculadora não respondeu para as compras de ${ano} (HTTP ${rc.status})`);
       const ic = deps.interpretar(rc.corpo, comprasAno.length);
@@ -112,15 +134,21 @@ export function projecaoHTML(linhas, cmp, referencia, { cliente = false } = {}) 
   // Barras em SVG: a CSP do site não permite style="" inline; atributos do SVG são permitidos.
   const largura = (c) => Math.max(0.5, Math.round((c / maior) * 1000) / 10);
   const barra = (l) => `
-    <div class="flex items-center gap-2">
-      <span class="w-10 text-xs font-semibold text-navy-800">${l.ano}</span>
-      <svg viewBox="0 0 100 10" preserveAspectRatio="none" class="h-4 flex-1" role="img" aria-label="${l.ano}: ${esc(reais(l.total))}">
+      <svg viewBox="0 0 100 10" preserveAspectRatio="none" class="block h-3.5 w-full" role="img" aria-label="${l.ano}: ${esc(reais(l.total))}">
         <rect x="0" y="0" width="100" height="10" rx="1" class="fill-slate-100"></rect>
         <rect x="0" y="0" width="${largura(l.total)}" height="10" rx="1" class="${l.teste ? 'fill-slate-400' : l.dif > 0 ? 'fill-red-400' : 'fill-emerald-500'}"></rect>
         <rect x="${Math.min(99.4, largura(cmp.totalHoje))}" y="0" width="0.6" height="10" class="fill-navy-800"></rect>
-      </svg>
-      <span class="w-24 text-right text-xs tabular-nums">${reais(l.total)}</span>
-    </div>`;
+      </svg>`;
+  const difTxt = (l) => (l.dif ? `${l.dif > 0 ? '+' : '−'}${reais(Math.abs(l.dif))}` : '—');
+  const difCor = (l) => (l.dif > 0 ? 'text-red-700' : l.dif < 0 ? 'text-emerald-700' : '');
+  // Quadro principal: um ano por linha, com a barra, o total e a diferença para hoje.
+  const linhaResumo = (l) => `
+    <tr class="border-b border-slate-100">
+      <td class="w-16 font-semibold">${l.ano}${l.teste ? ' <span class="text-[11px] font-normal text-slate-500">(teste)</span>' : ''}</td>
+      <td class="w-full py-1.5">${barra(l)}</td>
+      <td class="num font-semibold">${reais(l.total)}</td>
+      <td class="num ${difCor(l)}">${difTxt(l)}</td>
+    </tr>`;
   const linhaTab = (l) => `
     <tr class="border-b border-slate-200">
       <td class="font-semibold">${l.ano}${l.teste ? ' <span class="text-[11px] font-normal text-slate-500">(teste)</span>' : ''}</td>
@@ -131,25 +159,31 @@ export function projecaoHTML(linhas, cmp, referencia, { cliente = false } = {}) 
       ${temIS ? `<td class="num">${l.is ? reais(l.is) : '—'}</td>` : ''}
       ${temCred ? `<td class="num text-emerald-700">${l.creditos ? `−${reais(l.creditos)}` : '—'}</td>` : ''}
       <td class="num font-semibold">${reais(l.total)}</td>
-      <td class="num ${l.dif > 0 ? 'text-red-700' : l.dif < 0 ? 'text-emerald-700' : ''}">${l.dif ? `${l.dif > 0 ? '+' : '−'}${reais(Math.abs(l.dif))}` : '—'}</td>
     </tr>`;
   const final = linhas[linhas.length - 1];
   const fora = linhas.filter((l) => l.foraDaConta).map((l) => l.ano);
+  const porTributo = `
+      <div class="tabela-rolavel overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead><tr class="border-b-2 border-navy-800 uppercase tracking-wide text-navy-800">
+            <th>Ano</th><th class="num">PIS/Cofins/IPI</th><th class="num">ICMS/ISS</th><th class="num">CBS</th><th class="num">IBS</th>${temIS ? '<th class="num">Seletivo</th>' : ''}${temCred ? '<th class="num">Créditos</th>' : ''}<th class="num">Total</th>
+          </tr></thead>
+          <tbody>${linhas.map(linhaTab).join('')}</tbody>
+        </table>
+      </div>`;
   return `
     <div class="projecao">
       <h3 class="text-sm font-bold uppercase tracking-wide text-navy-800">Ano a ano até 2033</h3>
       <p class="mt-1 text-sm text-slate-700">Hoje esta venda paga <b>${reais(cmp.totalHoje)}</b> (${porcento(cmp.totalHoje, cmp.venda)} da venda).
         Em 2033, com a reforma completa, pagaria <b class="${final.dif > 0 ? 'text-red-700' : 'text-emerald-700'}">${reais(final.total)}</b> (${porcento(final.total, cmp.venda)}).</p>
-      <div class="mt-3 space-y-1">${linhas.map(barra).join('')}</div>
+      <table class="mt-3 w-full text-xs">
+        <thead><tr class="border-b-2 border-navy-800 uppercase tracking-wide text-navy-800"><th>Ano</th><th></th><th class="num">Total</th><th class="num">× hoje</th></tr></thead>
+        <tbody>${linhas.map(linhaResumo).join('')}</tbody>
+      </table>
       <p class="mt-1 text-[11px] text-slate-500">A linha escura marca o valor de hoje. Verde: menos que hoje · vermelho: mais que hoje.</p>
-      <div class="tabela-rolavel mt-3 overflow-x-auto">
-        <table class="w-full text-xs">
-          <thead><tr class="border-b-2 border-navy-800 uppercase tracking-wide text-navy-800">
-            <th>Ano</th><th class="num">PIS/Cofins/IPI</th><th class="num">ICMS/ISS</th><th class="num">CBS</th><th class="num">IBS</th>${temIS ? '<th class="num">Seletivo</th>' : ''}${temCred ? '<th class="num">Créditos</th>' : ''}<th class="num">Total</th><th class="num">× hoje</th>
-          </tr></thead>
-          <tbody>${linhas.map(linhaTab).join('')}</tbody>
-        </table>
-      </div>
+      ${cliente
+        ? `<h4 class="mt-4 text-xs font-bold uppercase tracking-wide text-navy-800">Por tributo</h4><div class="mt-1">${porTributo}</div>`
+        : `<details class="mt-3"><summary class="cursor-pointer text-xs font-medium text-slate-600">Ver por tributo (PIS/Cofins, ICMS/ISS, CBS, IBS)</summary><div class="mt-2">${porTributo}</div></details>`}
       <p class="mt-2 text-[11px] leading-snug text-slate-500">ICMS e ISS caem para 90%, 80%, 70% e 60% de 2029 a 2032 e acabam em 2033; o IBS cresce no mesmo ritmo.
         Alíquota de referência do IBS usada: <b>${fmtPct(referencia)}%</b> (estimativa; a oficial ainda será fixada). CBS e Seletivo iguais em todos os anos.
         ${fora.length ? `Em ${fora.join(', ')}, algum item não foi aceito pela calculadora e ficou fora daquele ano.` : ''}</p>

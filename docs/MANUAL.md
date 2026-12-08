@@ -23,12 +23,16 @@ com menos de 1024 px, como celular ou janela estreita, aparece só o aviso "Use 
      − desconto − ICMS − IPI; PIS/Cofins só antes de 2027). Se a nota já tiver o grupo IBS/CBS, o cClassTrib dela é
      mantido. O arquivo não sai do navegador.
    - **Colar da planilha**: linhas com código (NCM 8 ou NBS 9 dígitos) e valor, em qualquer ordem de colunas.
-   - **Digitar**: nome ("queijo", "corte de cabelo") ou código, e escolher na lista.
+   - **Digitar**: nome ("queijo", "corte de cabelo") ou código, e escolher na lista. No regime regular, o valor
+     digitado é o **valor da venda**, com o ICMS/ISS dentro. No cálculo, a calculadora oficial de base
+     (`POST /base-calculo/base-calculo-unificada`) tira dele o ICMS/ISS de hoje (e, em 2026, o PIS/Cofins). Por isso,
+     informe o ICMS ou o ISS em "Impostos de hoje". Item da nota mostra "Base da nota"; se o valor dele for editado,
+     passa a valer como valor da venda. Mudar o ano ajusta a base dos itens da nota com os impostos da própria nota.
 
    Para cada item, o sistema sugere o **tratamento** conferindo na API oficial (`ncm-aplicavel` / `nbs-aplicavel`)
-   se o código está na lista de cesta básica, higiene, saúde, educação etc. O código cClassTrib aparece ao lado.
-   Benefícios que dependem de uma condição (medicamento, profissão regulamentada, imóvel) ficam recolhidos e só
-   aparecem para códigos do ramo. **Imposto Seletivo** é pedido no próprio item: no regular, a alíquota a simular;
+   se o código está na lista de cesta básica, higiene, saúde, educação etc. O tratamento é uma lista de escolha, com
+   o código cClassTrib entre parênteses. Benefícios que dependem de uma condição (medicamento, profissão regulamentada,
+   imóvel) ficam no fim da lista, no grupo "Só se a empresa se enquadrar", e só aparecem para códigos do ramo. **Imposto Seletivo** é pedido no próprio item: no regular, a alíquota a simular;
    no Simples, o valor já calculado. Em **Mais opções do item** ficam quantidade, unidade, código de tratamento
    manual e alíquotas diferentes do padrão.
 4. **Calcular** (ou <kbd>Ctrl</kbd>+<kbd>Enter</kbd>) mostra a prévia do relatório e o botão **Apresentar ao
@@ -52,7 +56,11 @@ O mesmo quadro vai para o relatório do cliente e para a planilha.
   alíquotas da operação, sem o ICMS na base de PIS/Cofins (Tema 69). Itens com benefício hoje (cesta básica,
   monofásico, ST) só ficam certos com a nota ou digitados, e o painel avisa.
 - **Sem créditos:** nenhum dos dois lados desconta créditos de compras.
-- **Sem recalcular:** mudar os impostos de hoje atualiza o comparativo, porque eles não alteram o cálculo da Receita.
+- **Quando recalcular:** mudar o ICMS ou o ISS de hoje (e, em 2026, o PIS/Cofins) muda a base dos itens digitados,
+  então o painel pede um novo cálculo. Os demais campos de hoje (IPI, valor da venda de item da nota, créditos das
+  compras) só atualizam o comparativo.
+- **Sem ICMS/ISS:** se faltar o ICMS de um produto ou o ISS de um serviço, o painel avisa e a projeção não é feita.
+  Sem eles, 2033 pareceria bem mais caro do que hoje, porque o IBS substitui esses dois impostos.
 - **Simples Nacional:** compara o **DAS**. Em "DAS de hoje" ficam a alíquota efetiva e a parte de PIS + Cofins no DAS
   (a soma da partilha da faixa), as duas do extrato do PGDAS-D.
   - **Hoje:** o DAS é a receita × a alíquota efetiva, separado em PIS + Cofins e os demais tributos.
@@ -101,7 +109,12 @@ a mesma venda para cada ano de 2027 a 2033, e a calculadora aplica as reduções
 - **Impostos de hoje** (vêm do comparativo):
   - **PIS, Cofins e IPI:** só até 2026.
   - **ICMS e ISS:** inteiros até 2028, depois 90%, 80%, 70% e 60%, e acabam em 2033.
-- **O que aparece:** barras por ano com a linha de "hoje" e uma tabela com o total e a diferença. A projeção entra no relatório do cliente e na planilha.
+- **Base de cada ano:** o ICMS/ISS que sai da base encolhe junto com ele. A base cresce de 2029 a 2032 e, em 2033,
+  volta ao valor da venda. O mesmo vale para as compras, pelo ICMS de cada uma.
+- **Precisa do ICMS/ISS de hoje:** sem ele, a projeção pede o dado em vez de calcular.
+- **O que aparece:** um quadro com uma linha por ano (barra, total e diferença para hoje) e, recolhido em "Ver por
+  tributo", o detalhe de PIS/Cofins, ICMS/ISS, CBS e IBS. No relatório do cliente, o detalhe sai aberto. A projeção
+  também entra na planilha.
 - **Recalcular:** mudar a referência do IBS pede uma nova projeção. Um novo cálculo descarta a projeção anterior.
 - **Simples: dentro × fora do DAS, ano a ano.** Em "DAS de hoje", além da alíquota efetiva e da parte de PIS + Cofins,
   informe a **parte de ICMS ou ISS no DAS** (Anexo I, faixa 1: 34%). **Calcular projeção** manda os itens à calculadora
@@ -115,7 +128,9 @@ a mesma venda para cada ano de 2027 a 2033, e a calculadora aplica as reduções
     para quem compra da empresa nos dois caminhos. Entra no relatório do cliente e na planilha (com a decomposição).
   - A faixa do Simples e a partilha ficam iguais às de hoje em todos os anos.
 
-Com o comparativo e a projeção, o relatório do cliente pode ocupar 2 páginas A4.
+Com o comparativo e a projeção, o relatório do cliente pode ocupar 2 páginas A4. No regime regular, ele abre com três
+números: quanto a venda paga **hoje**, **no ano simulado** e **em 2033** (com a projeção). Mostra o regime escolhido
+(Lucro Presumido ou Lucro Real).
 
 ## Simulações salvas
 

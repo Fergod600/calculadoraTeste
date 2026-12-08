@@ -10,6 +10,40 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.11.0] - 2026-12-08
+
+### Corrigido
+- **Base da CBS/IBS dos itens digitados (regime regular):** o valor digitado ia inteiro como base, com o ICMS/ISS
+  dentro, e a CBS/IBS saía maior que a real. Agora ele é o valor da venda, e a calculadora oficial de base tira o
+  ICMS/ISS de hoje (e, em 2026, o PIS/Cofins), como já acontecia com os itens importados da nota. Exemplo: R$ 1.000
+  com ICMS de 18% têm base de R$ 820.
+- **Projeção:** a base de cada ano acompanha o ICMS/ISS que sai dela (cresce de 2029 a 2032 e volta ao valor cheio em
+  2033). Antes era a mesma base em todos os anos. Vale também para as compras.
+- **Projeção sem ICMS/ISS de hoje:** não é mais calculada. Sem esses impostos, 2033 aparecia muito mais caro que hoje.
+  O painel pede o dado.
+- **Mudar o ano** depois de importar a nota ajusta a base dos itens da nota para o novo ano.
+- **Item da nota com o valor editado à mão** passa a valer como valor da venda, e a base sai dele no cálculo.
+- **Nota sem a base da Receita na hora da importação:** o item é tratado como digitado, e a base sai no cálculo.
+- **Relatório:** mostra o regime escolhido (Lucro Presumido ou Lucro Real) em vez de "Presumido ou Real".
+- **Exemplos prontos:** o do regime regular traz o ICMS de hoje (18%), e o do Simples traz o DAS de hoje (4%, com a
+  partilha da 1ª faixa do Anexo I). Assim, o comparativo e a projeção saem completos.
+
+### Alterado
+- **Tela mais limpa:**
+  - o tratamento tributário virou uma lista de escolha;
+  - o selo do item só aparece quando há problema;
+  - o status das calculadoras só aparece quando uma delas está fora do ar;
+  - o campo de valor diz "Valor da venda (R$)" ou "Base da nota (R$)".
+- **Impostos de hoje:** o ICMS e o ISS vêm primeiro e o quadro fica em destaque enquanto estão em branco.
+- **Projeção:** um quadro só, com a barra, o total e a diferença de cada ano. O detalhe por tributo fica recolhido na
+  tela e aberto no relatório.
+- **Relatório do cliente:**
+  - abre com três números (hoje, no ano simulado e em 2033);
+  - mostra o valor da venda e a base da CBS/IBS;
+  - avisa quando os impostos de hoje não incluem ICMS e ISS.
+- Bateria da interface: casos novos para a base sem ICMS, a base ano a ano, o bloqueio da projeção e o regime no
+  relatório.
+
 ## [0.10.0] - 2026-12-08
 
 ### Adicionado

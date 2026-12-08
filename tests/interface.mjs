@@ -234,13 +234,17 @@ async function grupoRequisicoes() {
   // a) exemplo do regime regular
   await abrirCom(undefined);
   await pagina.click('#btn-exemplo'); await esperarTela(); await espera(1500);
+  const antesEx = pedidos.length;
   let ps = obs(await calcularNaTela());
+  const basesEx = pedidos.slice(antesEx).filter((p) => /base-calculo-unificada$/.test(p.url)).map((p) => p.corpo);
   let c = ps[0]?.corpo;
   const its = c?.itens || [];
   registrar(G, 'RG: um pedido de observabilidade, 6 itens numerados 1..6', ps.length === 1 && its.length === 6 && its.map((x) => x.numero).join() === '1,2,3,4,5,6', JSON.stringify(c).slice(0, 300));
   registrar(G, 'RG: cabeçalho (data, UF, município, NFC-e)', c?.dhFatoGerador === '2027-03-10T10:00:00-03:00' && c.uf === 'RN' && c.municipio === 2402006 && c.tpDoc === 65, JSON.stringify({ dh: c?.dhFatoGerador, uf: c?.uf, m: c?.municipio, t: c?.tpDoc }));
   registrar(G, 'RG: CST sai do cClassTrib e as alíquotas padrão vão em todo item', its.every((x) => x.cst === x.cClassTrib.slice(0, 3) && x.aliquotasNominais?.cbs === 8.8 && x.aliquotasNominais.ibsEstadual === 0.05 && x.aliquotasNominais.ibsMunicipal === 0.05), JSON.stringify(its.map((x) => [x.cst, x.cClassTrib, x.aliquotasNominais])));
-  registrar(G, 'RG: valores "79,80" chegam como número 79.8', its[0]?.baseCalculo === 79.8 && its[5]?.baseCalculo === 189, JSON.stringify(its.map((x) => x.baseCalculo)));
+  // Exemplo com ICMS de 18%: "79,80" vai como 79.8 à calculadora de base, e a base sem o ICMS (65,44) ao cálculo.
+  registrar(G, 'RG: valores "79,80" chegam como número 79.8 e a base sai sem o ICMS de 18%',
+    basesEx.some((b) => b.vProd === 79.8 && b.vICMS === 14.36) && its[0]?.baseCalculo === 65.44 && its[5]?.baseCalculo === 154.98, JSON.stringify([basesEx[0], its.map((x) => x.baseCalculo)]));
   registrar(G, 'RG: descrição e campos internos da tela não vão para a calculadora', its.every((x) => !('descricao' in x) && !('temIS' in x) && !('origemBase' in x) && !('aliqCbs' in x)), Object.keys(its[0] || {}).join(','));
   registrar(G, 'RG: com todos válidos, chama também o endpoint clássico (para o XML)', pedidos.some((p) => /\/rg\/calculadora\/regime-geral$/.test(p.url)), pedidos.map((p) => p.url).join(' '));
 
@@ -482,7 +486,8 @@ async function grupoAtaques() {
   await abrirCom(undefined);
   await importar([['nota.xml', '<NFe><infNFe><emit><CRT>3</CRT></emit><det><prod><xProd>NOTE</xProd><NCM>84713012</NCM><vProd>100.00</vProd></prod><imposto><ICMS><ICMS00><vICMS>18.00</vICMS></ICMS00></ICMS></imposto></det></infNFe></NFe>']]);
   await pagina.waitForFunction(() => /Importei/.test(document.querySelector('#msg-import').innerText), { timeout: 20000 }).catch(() => null);
-  registrar(G, 'base oficial fora do ar na importação: usa o valor da nota e diz isso', /não calculou a base/.test(await texto('#item-0')) && (await pagina.$eval('#valor-0', (e) => e.value)) === '100,00', await texto('#item-0'));
+  registrar(G, 'base oficial fora do ar na importação: o item fica como valor da venda (a base sai no cálculo)',
+    /Valor da venda/.test(await texto('#item-0')) && !/Base calculada pela Receita/.test(await texto('#item-0')) && (await pagina.$eval('#valor-0', (e) => e.value)) === '100,00', await texto('#item-0'));
   interceptar = null;
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
@@ -758,21 +763,33 @@ async function grupoComparativo() {
 
   // ---- na tela
   await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '1000', descricao: 'Notebook' })], { hojeRegime: 'presumido', hojeICMS: '18', hojeISS: '' }));
+  const antesBase = pedidos.length;
   await calcularNaTela();
   const c1 = await texto('#comparativo');
-  registrar(G, 'painel mostra o comparativo com a diferença em reais', /Hoje × com a reforma \(2027\)/i.test(c1) && /R\$ 59,07 a mais/.test(c1) && /R\$ 209,93/.test(c1), c1.slice(0, 260));
+  // Item digitado: R$ 1.000 com ICMS de 18% → base de CBS/IBS R$ 820 (a calculadora oficial de base tira o ICMS).
+  const pedBase = pedidos.slice(antesBase).find((p) => /base-calculo-unificada$/.test(p.url));
+  const pedCalc = obs(pedidos.slice(antesBase))[0];
+  registrar(G, 'item digitado: a base de CBS/IBS sai sem o ICMS de hoje (R$ 1.000 com 18% → R$ 820)',
+    pedBase?.corpo.vProd === 1000 && pedBase?.corpo.vICMS === 180 && Number(pedCalc?.corpo.itens?.[0]?.baseCalculo) === 820,
+    JSON.stringify([pedBase?.corpo, pedCalc?.corpo.itens?.[0]?.baseCalculo]));
+  registrar(G, 'painel mostra o comparativo com a diferença em reais', /Hoje × com a reforma \(2027\)/i.test(c1) && /R\$ 43,05 a mais/.test(c1) && /R\$ 209,93/.test(c1), c1.slice(0, 260));
   await pagina.click('#cab-hojeICMS', { clickCount: 3 });
   await pagina.type('#cab-hojeICMS', '12');
   await espera(300);
   const c2 = await texto('#comparativo');
-  registrar(G, 'mudar o ICMS de hoje atualiza o comparativo sem pedir novo cálculo',
-    /R\$ 120,00/.test(c2) && !(await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none')), c2.slice(0, 200));
+  registrar(G, 'mudar o ICMS de hoje atualiza o comparativo e pede novo cálculo (a base muda)',
+    /R\$ 120,00/.test(c2) && (await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none')), c2.slice(0, 200));
+  await calcularNaTela();
+  const c3 = await texto('#comparativo');
+  registrar(G, 'recalculado com ICMS de 12%: base R$ 880, de R$ 152,12 para R$ 198,32', /de R\$ 152,12 para R\$ 198,32/.test(c3), c3.slice(0, 200));
   await pagina.click('#btn-apresentar');
   await espera(400);
   const ap = await texto('#apresentacao');
   registrar(G, 'relatório do cliente traz o comparativo, sem as orientações para o contador',
     /Hoje × com a reforma/i.test(ap) && !/Mais opções do item/.test(ap) && !/escolha o regime/.test(ap), ap.slice(0, 120));
   registrar(G, 'relatório com comparativo avisa que os impostos de hoje podem ser estimados', /impostos de hoje vêm da nota fiscal ou são estimados/.test(ap), '');
+  registrar(G, 'relatório mostra o regime de hoje escolhido (Lucro Presumido), não um rótulo genérico',
+    /Lucro Presumido \(regime regular\)/.test(ap) && !/Presumido ou Real/.test(ap), (ap.match(/Regime[^\n]*\n?[^\n]*/i) || [''])[0]);
   await pagina.click('#btn-fechar-apresentacao');
   const csv = await pagina.evaluate(async () => {
     let conteudo = '';
@@ -851,8 +868,15 @@ async function grupoProjecao() {
       ibs2027: m.ibsDoAno(2027, cab, 17.7), ibs2029: m.ibsDoAno(2029, cab, 17.7), ibs2033: m.ibsDoAno(2033, { aliqIbsUf: '0.08', aliqIbsMun: '0.02' }, 20),
       linhas: m.linhasProjecao({ anos }, cmp),
       ref: [m.referenciaValida('17,7'), m.referenciaValida('0'), m.referenciaValida('80'), m.referenciaValida('abc')],
+      base: [
+        m.baseNoAno('820.00', 2027, 2028, { icms: 18000 }), m.baseNoAno('820.00', 2027, 2029, { icms: 18000 }),
+        m.baseNoAno('820.00', 2027, 2033, { icms: 18000 }), m.baseNoAno('79.01', 2026, 2027, { icms: 1800, pis: 53, cofins: 246 }),
+        m.baseNoAno('95.00', 2027, 2031, { iss: 500 }), m.baseNoAno('500.00', 2027, 2030, null),
+      ],
     };
   });
+  registrar(G, 'base do ano: o ICMS/ISS que volta para a base (10% em 2029, tudo em 2033) e o PIS/Cofins só fora em 2026',
+    u.base.join() === '820.00,838.00,1000.00,82.00,96.50,500.00', u.base.join());
   registrar(G, 'IBS por ano: 2027-2028 o da operação; 2029 10% da referência; 2033 inteira, na proporção estado/município',
     u.ibs2027.uf === '0.05' && u.ibs2029.uf === '0.885' && u.ibs2029.mun === '0.885' && u.ibs2033.uf === '16' && u.ibs2033.mun === '4', JSON.stringify([u.ibs2027, u.ibs2029, u.ibs2033]));
   const l = Object.fromEntries(u.linhas.map((x) => [x.ano, x]));
@@ -875,6 +899,9 @@ async function grupoProjecao() {
   const ibs2033 = req2033?.corpo.itens.map((x) => x.aliquotasNominais.ibsEstadual + x.aliquotasNominais.ibsMunicipal);
   registrar(G, 'pede 2027 a 2033 à calculadora oficial, com o IBS de referência em 2033',
     anosPedidos.join() === '2027,2028,2029,2030,2031,2032,2033' && ibs2033?.every((v) => Math.abs(v - 17.7) < 1e-9) && req2033.corpo.itens[0].aliquotasNominais.cbs === 8.8, JSON.stringify({ anosPedidos, ibs2033 }));
+  // Notebook R$ 1.000 com ICMS 18%: base 820 em 2027-2028, 838 em 2029 (o ICMS cai 10%) e 1.000 em 2033.
+  const basePorAno = Object.fromEntries(reqs.map((r) => [r.corpo.dhFatoGerador.slice(0, 4), r.corpo.itens[0].baseCalculo]));
+  registrar(G, 'a base de cada ano acompanha o ICMS que sai dela', basePorAno[2027] === 820 && basePorAno[2028] === 820 && basePorAno[2029] === 838 && basePorAno[2032] === 892 && basePorAno[2033] === 1000, JSON.stringify(basePorAno));
   const proj = await texto('#projecao-corpo');
   // 2033: notebook 1000 × (8,8% + 17,7%) = 265,00; sabonete 100 × 40% × 26,5% = 10,60 → 275,60
   registrar(G, 'quadro com os 8 anos e o total de 2033 calculado pela calculadora', /2026 \(teste\)/.test(proj) && /R\$ 275,60/.test(proj), proj.slice(0, 260));
@@ -895,6 +922,15 @@ async function grupoProjecao() {
   await pagina.click('#btn-fechar-apresentacao');
   await calcularNaTela();
   registrar(G, 'novo cálculo descarta a projeção anterior', /Clique em Calcular projeção/.test(await texto('#projecao-corpo')), '');
+
+  // Sem o ICMS/ISS de hoje, 2033 pareceria muito mais caro: a projeção pede o dado em vez de calcular.
+  await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '1000' })], { hojeRegime: 'presumido', hojeICMS: '', hojeISS: '' }));
+  await calcularNaTela();
+  const antesSem = pedidos.length;
+  await pagina.click('[data-acao="projecao"]');
+  await espera(300);
+  registrar(G, 'sem ICMS/ISS de hoje, a projeção pede o dado e não chama a calculadora',
+    /informe em Impostos de hoje/i.test(await texto('#projecao-corpo')) && obs(pedidos.slice(antesSem)).length === 0, await texto('#projecao-corpo'));
   registrar(G, 'sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
@@ -960,10 +996,17 @@ async function grupoCompras() {
   await espera(200);
   registrar(G, 'crédito de PIS/Cofins informado na compra (arroz, alíquota zero) muda o total sem novo cálculo',
     /−R\$ 171,66/.test(await texto('#comparativo')) && !(await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none')), '');
+  const antesProj = pedidos.length;
   await pagina.click('[data-acao="projecao"]');
   await pagina.waitForFunction(() => /ano a ano até 2033/i.test(document.querySelector('#projecao-corpo').innerText), { timeout: 90000 });
-  const pj = await texto('#projecao-corpo');
-  registrar(G, 'projeção desconta os créditos em cada ano', /CRÉDITOS/i.test(pj) && /−R\$ 561,20/.test(pj), pj.slice(0, 200));
+  // Compras (pedidos sem tipo de documento): a base volta a ter o ICMS da compra em 2033.
+  const compraAno = (a) => obs(pedidos.slice(antesProj)).find((p) => !('tpDoc' in p.corpo) && p.corpo.dhFatoGerador.startsWith(a))?.corpo.itens.reduce((t, x) => t + x.baseCalculo, 0);
+  // ICMS das compras enviadas: R$ 409,50 (a de fornecedor do Simples não vai à calculadora). 2029: 10% dele.
+  registrar(G, 'projeção: a base das compras cresce quando o ICMS sai (2029 +10%, 2033 + todo o ICMS das compras)',
+    Math.round((compraAno('2033') - compraAno('2027')) * 100) === 40950 && Math.round((compraAno('2029') - compraAno('2027')) * 100) === 4095, JSON.stringify([compraAno('2027'), compraAno('2029'), compraAno('2033')]));
+  // O detalhe por tributo fica recolhido na tela: lê o texto mesmo fechado.
+  const pj = await pagina.$eval('#projecao-corpo', (e) => e.textContent.replace(/\s+/g, ' '));
+  registrar(G, 'projeção desconta os créditos em cada ano', /Créditos/.test(pj) && /−R\$ 561,20/.test(pj), pj.slice(pj.indexOf('Ver por tributo'), pj.indexOf('Ver por tributo') + 900));
   await pagina.click('[data-remover-compra="0"]');
   await espera(200);
   registrar(G, 'mudar as compras deixa o resultado desatualizado', await pagina.$eval('#aviso-desatualizado', (e) => getComputedStyle(e).display !== 'none'), '');

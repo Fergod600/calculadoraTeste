@@ -13,8 +13,6 @@
   .selo { @apply inline-block rounded-full px-2 py-0.5 text-xs font-semibold; }
   .passo { @apply mr-1 inline-flex h-6 w-6 items-center justify-center rounded-full bg-navy-800 text-xs font-bold text-white; }
   .ajuda { @apply mt-1 block text-[11px] leading-snug text-slate-500; }
-  .opcao-trat { @apply flex cursor-pointer items-start gap-2 rounded border border-slate-200 px-2.5 py-1.5 text-sm hover:border-copper-300; }
-  .opcao-trat:has(input:checked) { @apply border-copper-500 bg-copper-50; }
 }
 
 /* ------------------------------------------------------------------ apresentação ao cliente */

@@ -19,7 +19,7 @@
 > Projeto independente, **não oficial da Receita Federal**. O resultado é uma estimativa: não é apuração, não é
 > guia de pagamento e não substitui a análise do contador.
 
-**Versão atual:** 0.10.0 (em desenvolvimento) · Histórico em [CHANGELOG.md](CHANGELOG.md)
+**Versão atual:** 0.11.0 (em desenvolvimento) · Histórico em [CHANGELOG.md](CHANGELOG.md)
 
 **Atualizado com** (verificado em 02/12/2026):
 
@@ -82,6 +82,8 @@ Os PDFs completos de um mercadinho no Lucro Presumido e de uma confecção no Si
 |---|---|---|
 | CBS, IBS, Imposto Seletivo, reduções e base de cálculo | Calculadoras oficiais da Receita | **Oficial** |
 | Base de cálculo de um item importado da nota | Rota oficial da Receita para a base da NF-e | **Oficial** |
+| Base de cálculo de um item digitado (valor da venda sem o ICMS/ISS de hoje) | Rota oficial da Receita para a base unificada | **Oficial** |
+| Base de cada ano na projeção (o ICMS/ISS que volta à base) | Soma sobre a base oficial, no ritmo da transição | **Calculado** |
 | Tratamento sugerido (cClassTrib) | Lista oficial da Receita; o contador confirma | **Oficial** |
 | Créditos de CBS e IBS das compras | Calculadora oficial, como se fosse a venda do fornecedor | **Oficial** |
 | Impostos de hoje com nota (PIS, Cofins, ICMS, ISS, IPI) | O XML da nota | **Da nota** |

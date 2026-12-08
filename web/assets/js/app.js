@@ -7,13 +7,13 @@ import {
 } from './mapeamento.js';
 import { buscar, acharPorCodigo, carregarIndice, formatarCodigo, rotuloIndice, tratamentosPara } from './busca.js';
 import { esc, aliqBR, relatorioRG, relatorioSN, htmlApresentacao, comparativoHTML } from './relatorio.js';
-import { lerNFe, baseOficial, receitaSimples, lerColagem, LIMITES } from './importar.js';
+import { lerNFe, baseOficial, baseDigitada, receitaSimples, lerColagem, LIMITES } from './importar.js';
 import { valorBR, valorTela, resumir, texto } from './formato.js';
 import { VERSAO, CALCULADORAS } from './versao.js';
 import * as Salvas from './simulacoes.js';
-import { compararRG, compararSN, REGIMES_HOJE } from './comparativo.js';
-import { calcularProjecao, linhasProjecao, projecaoHTML, IBS_REFERENCIA_PADRAO, referenciaValida, resultadoForaSN, linhasProjecaoSN, projecaoSNHTML } from './projecao.js';
-import { compraVazia, normalizarCompras, compraCalculavel, comprasParaApi, LIMITE_COMPRAS } from './compras.js';
+import { compararRG, compararSN, impostosHoje, REGIMES_HOJE } from './comparativo.js';
+import { calcularProjecao, baseNoAno, linhasProjecao, projecaoHTML, IBS_REFERENCIA_PADRAO, referenciaValida, resultadoForaSN, linhasProjecaoSN, projecaoSNHTML } from './projecao.js';
+import { compraVazia, normalizarCompras, compraCalculavel, comprasParaApi, creditosHoje, LIMITE_COMPRAS } from './compras.js';
 
 // ============================================================ estado
 const hoje = new Date().toISOString().slice(0, 10);
@@ -92,8 +92,14 @@ function salvar() {
 }
 
 // Resultado ao lado dos itens: se algo do cálculo mudar depois de calcular, avisa que o resultado é o anterior.
+// Os campos "de hoje" só entram no comparativo, com uma exceção no regime regular: o ICMS/ISS de hoje (e, em
+// 2026, o PIS/Cofins) sai da base de CBS/IBS dos itens digitados, então mudar esses campos muda o cálculo.
 const SO_COMPARATIVO = /^(hoje|valorVenda$|ibsReferencia$)/;
-const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens, compras: cur().compras }, (k, v) => (SO_COMPARATIVO.test(k) ? undefined : v));
+const MUDA_BASE = /^hoje(ICMS|ISS)$/;
+const MUDA_BASE_2026 = /^hoje(PIS|Cofins|Regime)$/;
+const soComparativo = (k) => SO_COMPARATIVO.test(k)
+  && !(S.modo === 'rg' && (MUDA_BASE.test(k) || (ano() < 2027 && MUDA_BASE_2026.test(k))));
+const assinatura = () => JSON.stringify({ modo: S.modo, cab: cur().cab, itens: cur().itens, compras: cur().compras }, (k, v) => (soComparativo(k) ? undefined : v));
 function avisoDesatualizado() {
   const el = document.getElementById('aviso-desatualizado');
   if (!el) return;
@@ -437,13 +443,14 @@ async function renderCabecalho() {
       campoCab('uf', 'Estado', sel('uf', c.uf, UFS.map((u) => [u, u]))),
       campoCab('municipio', 'Cidade da empresa', campoMun, 'col-span-2'),
       campoCab('tpDoc', 'Para quem a empresa vende?', sel('tpDoc', c.tpDoc, OPS_DESTINO), 'col-span-2'),
-      `<div class="col-span-2 rounded border border-slate-200 bg-slate-50 p-3 md:col-span-6">
-        <p class="rotulo">Impostos de hoje, para comparar com a reforma <span class="font-normal text-slate-500">(itens importados de nota já trazem os valores exatos)</span></p>
+      `<div id="box-hoje" class="col-span-2 rounded border p-3 md:col-span-6 ${vazio(c.hojeICMS) && vazio(c.hojeISS) ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-slate-50'}">
+        <p class="rotulo">Impostos de hoje <span class="font-normal text-slate-500">· itens importados da nota já trazem os valores exatos</span></p>
         <div class="grid grid-cols-2 gap-3 md:grid-cols-6">
-          ${campoCab('hojeRegime', 'PIS e Cofins hoje', sel('hojeRegime', c.hojeRegime, [...Object.entries(REGIMES_HOJE).map(([k, r]) => [k, r.rotulo]), ['', 'Não comparar PIS/Cofins']]), 'col-span-2 md:col-span-4')}
           ${campoCab('hojeICMS', 'ICMS hoje (%)', inp('hojeICMS', c.hojeICMS, 'inputmode="decimal" maxlength="6" placeholder="Ex.: 18"'))}
           ${campoCab('hojeISS', 'ISS hoje (%)', inp('hojeISS', c.hojeISS, 'inputmode="decimal" maxlength="6" placeholder="Ex.: 5"'))}
+          ${campoCab('hojeRegime', 'PIS e Cofins hoje', sel('hojeRegime', c.hojeRegime, [...Object.entries(REGIMES_HOJE).map(([k, r]) => [k, r.rotulo]), ['', 'Não comparar PIS/Cofins']]), 'col-span-2 md:col-span-4')}
         </div>
+        <span class="ajuda">Informe o ICMS dos produtos ou o ISS dos serviços (0 se não houver). Ele sai da base da CBS/IBS e entra no comparativo e na projeção.</span>
       </div>`,
       `<div class="col-span-2 md:col-span-6">${detalhes('op-mais', `Mais opções da operação ${comAliq ? `<span class="font-normal text-slate-500">· alíquotas: CBS ${aliqBR(c.aliqCbs)}%, IBS ${aliqBR(c.aliqIbsUf)}% + ${aliqBR(c.aliqIbsMun)}%</span>` : ''}`, `
         <div class="grid grid-cols-2 gap-3 rounded border border-slate-200 p-3 md:grid-cols-6">
@@ -517,7 +524,7 @@ function seloItem(i) {
   const r = resultado.porOriginal?.[i];
   if (!r) return resultado.soValidos ? '<span class="selo bg-slate-100 text-slate-500">fora do recálculo</span>' : '';
   const e = infoEstado(r.estado);
-  return `<span class="selo ${e.cor}">${esc(e.rotulo)}</span>`;
+  return e.valido ? '' : `<span class="selo ${e.cor}">${esc(e.rotulo)}</span>`; // item calculado não precisa de selo
 }
 
 async function blocoTratamento(i, it) {
@@ -529,25 +536,19 @@ async function blocoTratamento(i, it) {
   const extra = conhecidas.some((o) => o.cClassTrib === it.cClassTrib) ? []
     : [{ cClassTrib: it.cClassTrib, rotulo: 'Código informado manualmente', detalhe: tratamentoTexto(it.cClassTrib) || 'ver "Mais opções"' }];
   const reducoes = opcoes.length - 1;
-  const nota = reducoes === 0
-    ? 'Pela lista oficial, este item não tem redução: paga a alíquota cheia.'
-    : reducoes === 1 ? 'Este item está na lista oficial de benefícios. Já deixei marcado.'
-      : 'Este item aparece em mais de uma lista oficial. Deixei marcada a de maior redução; confirme.';
-  const opcao = (o) => `
-    <label class="opcao-trat">
-      <input type="radio" class="mt-1" name="trat-${i}" data-trat="${i}" value="${esc(o.cClassTrib)}" ${o.cClassTrib === it.cClassTrib ? 'checked' : ''}>
-      <span><b class="font-medium text-navy-900">${esc(o.rotulo)}</b> <span class="text-slate-500">· ${esc(o.detalhe)}</span> <span class="font-mono text-[11px] text-slate-400">${esc(o.cClassTrib)}</span></span>
-    </label>`;
-  const condicionalMarcado = condicionais.some((o) => o.cClassTrib === it.cClassTrib);
-  if (condicionalMarcado) abertos.add(`cond-${i}`);
+  const nota = reducoes === 0 ? 'Sem redução na lista oficial: alíquota cheia.'
+    : reducoes === 1 ? 'Item com benefício na lista oficial, já escolhido.'
+      : 'Mais de um benefício possível: escolhi o de maior redução. Confira.';
+  const opcao = (o) => `<option value="${esc(o.cClassTrib)}" ${o.cClassTrib === it.cClassTrib ? 'selected' : ''}>${esc(o.rotulo)} · ${esc(o.detalhe)} (${esc(o.cClassTrib)})</option>`;
   return `
-    <fieldset class="mt-3">
-      <legend class="rotulo">Tratamento tributário</legend>
-      <div class="grid gap-1.5 sm:grid-cols-2">${[...opcoes, ...extra].map(opcao).join('')}</div>
+    <div class="mt-3">
+      <label class="rotulo" for="trat-${i}">Tratamento tributário</label>
+      <select id="trat-${i}" data-trat="${i}" class="campo">
+        ${[...opcoes, ...extra].map(opcao).join('')}
+        ${condicionais.length ? `<optgroup label="Só se a empresa se enquadrar na condição">${condicionais.map(opcao).join('')}</optgroup>` : ''}
+      </select>
       <span class="ajuda">${nota}</span>
-      ${condicionais.length ? detalhes(`cond-${i}`, 'Benefícios que dependem de uma condição (marque só se a empresa se enquadrar)',
-        `<div class="grid gap-1.5 sm:grid-cols-2">${condicionais.map(opcao).join('')}</div>`, 'mt-1.5') : ''}
-    </fieldset>`;
+    </div>`;
 }
 
 /** Descrição oficial curta de um cClassTrib (dados abertos). */
@@ -589,7 +590,7 @@ function blocoMaisOpcoes(i, it) {
         ${campoItem(i, 'aliqIbsUf', 'IBS UF deste item (%)', it.aliqIbsUf, `inputmode="decimal" placeholder="padrão ${aliqBR(c.aliqIbsUf)}"`)}
         ${campoItem(i, 'aliqIbsMun', 'IBS mun. deste item (%)', it.aliqIbsMun, `inputmode="decimal" placeholder="padrão ${aliqBR(c.aliqIbsMun)}"`)}` : ''}
       ${rg ? `
-        <p class="rotulo col-span-2 mt-1 md:col-span-6">Impostos de hoje deste item (R$), para o comparativo · em branco = estimar pelas alíquotas da operação</p>
+        <p class="rotulo col-span-2 mt-1 md:col-span-6">Impostos de hoje deste item, em R$ <span class="font-normal text-slate-500">· em branco, usa os percentuais da seção 2</span></p>
         ${campoItem(i, 'valorVenda', 'Valor da venda', it.valorVenda, 'inputmode="decimal" placeholder="= valor do item"')}
         ${campoItem(i, 'hojePIS', 'PIS', it.hojePIS, 'inputmode="decimal"')}
         ${campoItem(i, 'hojeCofins', 'Cofins', it.hojeCofins, 'inputmode="decimal"')}
@@ -603,6 +604,26 @@ function blocoMaisOpcoes(i, it) {
     </div>
     <p class="ajuda">Deixe em branco para usar o padrão da operação. O CST é o começo do código de tratamento (${esc(String(it.cClassTrib || '').slice(0, 3) || '—')}).</p>`;
   return detalhes(`mais-${i}`, 'Mais opções do item', corpo, 'mt-2');
+}
+
+// Regime regular: o valor digitado é o da venda (com ICMS/ISS dentro); o de item da nota já é a base.
+const ROTULO_VALOR = { venda: 'Valor da venda (R$)', nota: 'Base da nota (R$)', sn: 'Receita da venda (R$)' };
+
+/**
+ * Itens importados da nota guardam a base do ano em que foram importados. Mudou o ano, a base acompanha:
+ * volta para ela o ICMS/ISS (2033) ou o PIS/Cofins (saindo de 2026), com os valores da própria nota.
+ */
+let anoDaData = null;
+function reajustarBasesDaNota(anoAntes) {
+  const novo = ano();
+  if (S.modo !== 'rg' || !anoAntes || anoAntes === novo || !(novo >= 2026)) return;
+  for (const it of cur().itens) {
+    if (!it.origemBase || !RE_VALOR.test(valorBR(it.baseCalculo))) continue;
+    const { h } = impostosHoje(it, it.baseCalculo, cur().cab);
+    const base = baseNoAno(valorBR(it.baseCalculo), anoAntes, novo, h, novo <= 2032 ? 1 : 0);
+    it.baseCalculo = valorTela(base);
+    it.origemBase = `${it.origemBase.replace(/ · base ajustada para d{4}$/, '')} · base ajustada para ${novo}`;
+  }
 }
 
 async function renderItens() {
@@ -635,13 +656,13 @@ async function renderItens() {
             ${chip}
           </div>
           <div>
-            <label class="rotulo" for="valor-${i}">${S.modo === 'sn' ? 'Receita da venda (R$)' : 'Valor (base) R$'}</label>
+            <label class="rotulo" for="valor-${i}">${S.modo === 'sn' ? ROTULO_VALOR.sn : it.origemBase ? ROTULO_VALOR.nota : ROTULO_VALOR.venda}</label>
             <input id="valor-${i}" data-i="${i}" data-k="baseCalculo" data-valor="${i}" value="${esc(it.baseCalculo)}" inputmode="decimal" maxlength="22"
               class="campo text-right${errosLocais[`${i}:baseCalculo`] ? ' campo-erro' : ''}" placeholder="0,00">
           </div>
           <button data-remover="${i}" class="self-end pb-2 text-xs text-slate-500 hover:text-red-700" title="Remover este item">Remover</button>
         </div>
-        ${it.origemBase ? `<p class="mt-1 text-[11px] text-slate-500">Base calculada pela Receita a partir da nota: ${esc(it.origemBase)}.</p>` : ''}
+        ${it.origemBase ? `<p id="origem-${i}" class="mt-1 text-[11px] text-slate-500">Base calculada pela Receita a partir da nota: ${esc(it.origemBase)}.</p>` : ''}
         ${blocoSeletivo(i, it)}
         ${tipo ? await blocoTratamento(i, it) : ''}
         ${blocoMaisOpcoes(i, it)}
@@ -810,7 +831,8 @@ async function importarXmlsAgora(arquivos) {
         it.origemBase = b.composicao;
       } catch {
         it.baseCalculo = valorTela(receitaSimples(d));
-        it.origemBase = 'valor da nota (a calculadora oficial não calculou a base agora)';
+        // Sem a base da nota agora: o item fica como digitado (valor da venda) e a base sai no cálculo.
+        it.origemBase = '';
       }
     } else {
       it.baseCalculo = valorTela(receitaSimples(d));
@@ -971,6 +993,7 @@ async function calcularAgora(somenteIndices) {
     const rg = S.modo === 'rg';
     // A calculadora recusa serviço (NBS) em NF-e/NFC-e: havendo serviço, o tipo de documento não é informado.
     const cabEnvio = rg && itens.some((x) => !vazio(x.nbs)) ? { ...m.cab, tpDoc: '' } : m.cab;
+    const semAjuste = rg ? await basesDigitadas(indices, itens, m.cab, cabEnvio.tpDoc) : 0;
     const corpo = rg ? payloadRG(cabEnvio, itens) : payloadSN(m.cab, itens);
     const url = rg ? `${API.rg}/observabilidade/regime-geral` : `${API.sn}/observabilidade/simples-nacional`;
     const r = await chamar(url, { method: 'POST', body: JSON.stringify(corpo) });
@@ -989,7 +1012,8 @@ async function calcularAgora(somenteIndices) {
       const c = await chamar(`${API.rg}/regime-geral`, { method: 'POST', body: JSON.stringify(corpo) });
       if (c.ok) resultadoClassico = c.corpo;
     }
-    $('#msg-acao').textContent = '';
+    $('#msg-acao').innerHTML = semAjuste
+      ? `<span class="text-amber-800">A calculadora não tirou o ICMS/ISS da base de ${semAjuste} item(ns) agora; para eles a base é o valor da venda.</span>` : '';
     await renderItens();
     resultado.assinatura = assinatura();
     renderResultado();
@@ -999,6 +1023,26 @@ async function calcularAgora(somenteIndices) {
   } finally {
     $('#btn-calcular').disabled = false;
   }
+}
+
+/**
+ * Regime regular, item digitado: o valor é o da venda, com ICMS/ISS (e, em 2026, PIS/Cofins) dentro. A base de
+ * CBS/IBS sem esses impostos vem da calculadora oficial de base, como nos itens importados da nota. Altera
+ * `itens` (o que vai para a API) e devolve quantos itens ficaram sem o ajuste por falha na calculadora.
+ */
+async function basesDigitadas(indices, itens, cab, tpDoc) {
+  let falhas = 0;
+  await emLotes(itens, 6, async (x, k) => {
+    const it = cur().itens[indices[k]];
+    if (!it || it.origemBase || !RE_VALOR.test(x.baseCalculo)) return;
+    const { v, h } = impostosHoje(it, it.baseCalculo, cab);
+    x.valorDigitado = x.baseCalculo;
+    try {
+      const base = await baseDigitada({ servico: !vazio(x.nbs), valor: v, ...h }, ano(), tpDoc);
+      x.baseCalculo = base.toFixed(2);
+    } catch { falhas++; }
+  });
+  return falhas;
 }
 
 async function recalcularValidos() {
@@ -1093,7 +1137,7 @@ function renderResultado() {
       : `<div class="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"><b>Pronto!</b> ${n === 1 ? 'O item foi calculado' : `Todos os ${n} itens foram calculados`} pela calculadora oficial. Confira e clique em <b>Apresentar ao cliente</b>.</div>`;
   let previa = '';
   if (interp.validos) {
-    const r = rg ? relatorioRG(resultado, cache.csts[resultado.cab.data]) : relatorioSN(resultado);
+    const r = rg ? relatorioRG(resultado, cache.csts[resultado.cab.data], cur().cab.hojeRegime) : relatorioSN(resultado);
     previa = `<div class="relatorio rounded-md bg-white p-4 shadow-sm">${r.destaque}<div class="mt-4 overflow-x-auto">${r.tabela}</div>
       <div class="mt-3 flex justify-end"><button data-acao="planilha" class="btn-sec" title="Arquivo .csv que abre no Excel">Baixar planilha (Excel)</button></div></div>`;
   }
@@ -1299,11 +1343,15 @@ let projetando = false;
 const projecaoValida = () => !!(projecao && projecao.res === resultado && referenciaValida(cur().cab.ibsReferencia) === projecao.referencia);
 // Simples: precisa da alíquota efetiva, da partilha de PIS/Cofins e da de ICMS/ISS do DAS de hoje.
 const faltaDasSN = (cmp) => cmp?.modo === 'sn' && (cmp.incompleto || !cmp.partilhaICMSISS || cmp.partilha + cmp.partilhaICMSISS > 100 || !cmp.dentroFora);
+// Regime regular: sem o ICMS/ISS de hoje, a projeção compara o IBS cheio de 2033 com um "hoje" sem ICMS/ISS e
+// mostra um aumento que não existe. Itens digitados precisam do percentual de hoje (os da nota já trazem o valor).
+const faltaIcmsRG = (cmp) => !!cmp && cmp.modo !== 'sn' && cmp.semICMSISS;
+const MSG_FALTA_ICMS = '<p class="text-sm text-slate-600">Para a projeção, informe em <b>Impostos de hoje</b> (seção 2) o <b>ICMS</b> dos produtos ou o <b>ISS</b> dos serviços. Sem eles, 2033 pareceria bem mais caro do que hoje, porque o IBS substitui esses dois impostos.</p>';
 function linhasDaProjecao() {
   const cmp = comparativoAtual();
   if (!projecaoValida() || !(cmp?.venda > 0)) return null;
   if (cmp.modo === 'sn') return faltaDasSN(cmp) ? null : { cmp, sn: true, linhas: linhasProjecaoSN(projecao.dados, cmp) };
-  return { cmp, linhas: linhasProjecao(projecao.dados, cmp) };
+  return faltaIcmsRG(cmp) ? null : { cmp, linhas: linhasProjecao(projecao.dados, cmp) };
 }
 const htmlProjecao = (p, opcoes) => (p.sn ? projecaoSNHTML : projecaoHTML)(p.linhas, p.cmp, projecao.referencia, opcoes);
 function renderProjecao() {
@@ -1314,6 +1362,7 @@ function renderProjecao() {
   const cmp = comparativoAtual();
   el.innerHTML = faltaDasSN(cmp)
     ? '<p class="text-sm text-slate-600">Para a projeção do Simples, informe na seção 2, em "DAS de hoje", a <b>alíquota efetiva</b>, a <b>parte de PIS + Cofins</b> e a <b>parte de ICMS ou ISS</b> no DAS.</p>'
+    : faltaIcmsRG(cmp) ? MSG_FALTA_ICMS
     : projecao && projecao.res === resultado
       ? '<p class="text-sm text-amber-800">A referência do IBS mudou: clique em <b>Calcular projeção</b> para atualizar.</p>'
       : `<p class="text-sm text-slate-500">Clique em <b>Calcular projeção</b> para ver quanto esta venda pagaria em cada ano até 2033${S.modo === 'sn' ? ', dentro e fora do DAS' : ''}.</p>`;
@@ -1326,10 +1375,18 @@ async function rodarProjecao() {
   const res = resultado;
   const entrada = res.modo === 'rg' ? res : resultadoForaSN(res);
   if (!entrada) return;
+  if (faltaIcmsRG(comparativoAtual())) { el.innerHTML = MSG_FALTA_ICMS; return; }
   projetando = true;
   el.innerHTML = '<p class="text-sm text-slate-600">Calculando 2027 a 2033 na calculadora oficial…</p>';
   try {
-    const dados = await calcularProjecao(entrada, entrada.cab, ref, { chamar, payloadRG, interpretar, resumoItemRG, url: `${API.rg}/observabilidade/regime-geral` });
+    // Regime regular: a base de cada ano acompanha o ICMS/ISS de hoje que sai dela (vendas e compras).
+    // No Simples, o lado "fora do DAS" usa a receita como base e não muda.
+    const cmp = res.modo === 'rg' ? comparativoAtual() : null;
+    const ajustes = cmp ? {
+      hoje: new Map(cmp.itens.map((x) => [x.indice, x.hoje])),
+      icmsCompras: (res.compras?.indices || []).map((i) => creditosHoje(cur().compras[i] || {}, cur().cab.hojeRegime, false).icms),
+    } : {};
+    const dados = await calcularProjecao(entrada, entrada.cab, ref, { chamar, payloadRG, interpretar, resumoItemRG, url: `${API.rg}/observabilidade/regime-geral`, ...ajustes });
     if (res === resultado) projecao = { res, referencia: ref, dados };
   } catch (e) {
     projetando = false;
@@ -1346,7 +1403,7 @@ function abrirApresentacao() {
   const box = $('#apresentacao');
   const p = linhasDaProjecao();
   box.innerHTML = htmlApresentacao(resultado, S.cliente, cache.csts[resultado.cab.data], comparativoAtual(),
-    p ? htmlProjecao(p, { cliente: true }) : '');
+    p ? htmlProjecao(p, { cliente: true }) : '', p && !p.sn ? p.linhas[p.linhas.length - 1].total : null);
   box.classList.remove('hidden');
   document.body.classList.add('overflow-hidden');
   box.scrollTop = 0;
@@ -1371,7 +1428,8 @@ function imprimir() {
 const EXEMPLOS = {
   rg: () => ({
     cliente: { nome: 'Mercadinho Bom Preço (exemplo)', cnpj: '', obs: 'Os alimentos da cesta básica ficam com CBS e IBS zerados. O sabão tem redução de 60%, e o vestido paga a alíquota cheia. Vale revisar a formação de preço dos itens sem redução.' },
-    cab: { data: '2027-03-10', hora: '10:00', uf: 'RN', municipio: '2402006', tpDoc: '65', tpEnteGov: '', ...ALIQ_PADRAO },
+    // ICMS de hoje ilustrativo (18% em todos os itens), para o comparativo e a projeção saírem completos.
+    cab: { data: '2027-03-10', hora: '10:00', uf: 'RN', municipio: '2402006', tpDoc: '65', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '18', hojeISS: '' },
     itens: [
       { ...itemVazio(), descricao: 'Queijo de coalho, 2 kg', ncm: '04061090', cClassTrib: '200003', baseCalculo: '79,80', quantidade: '2', unidade: 'KG' },
       { ...itemVazio(), descricao: 'Carne de sol, 3 kg', ncm: '02102000', cClassTrib: '200003', baseCalculo: '149,70', quantidade: '3', unidade: 'KG' },
@@ -1381,10 +1439,11 @@ const EXEMPLOS = {
       { ...itemVazio(), descricao: 'Vestido de algodão bordado', ncm: '62044200', cClassTrib: '000001', baseCalculo: '189,00', quantidade: '1', unidade: 'UN' },
     ],
   }),
-  // Confecção de bordados no Simples (Anexo I). Alíquotas efetivas ilustrativas.
+  // Confecção de bordados no Simples (Anexo I, 1ª faixa: 4%, com PIS + Cofins = 15,5% e ICMS = 34% do DAS).
+  // A CBS no DAS (0,62%) é a parte de PIS + Cofins: 4% × 15,5%.
   sn: () => ({
     cliente: { nome: 'Bordados Seridó (exemplo)', cnpj: '', obs: 'A empresa segue no Simples. A CBS mostrada já faz parte do DAS e vira crédito para os lojistas do regime regular que compram de vocês.' },
-    cab: { data: '2027-03-10', tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '01', pCBSSN: '0,62', pIBSSN: '0' },
+    cab: { data: '2027-03-10', tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '01', pCBSSN: '0,62', pIBSSN: '0', hojeDAS: '4', hojePartilhaPC: '15,5', hojePartilhaICMSISS: '34' },
     itens: [
       { ...itemVazio(), descricao: 'Vestidos bordados (10 peças)', ncm: '62044200', baseCalculo: '1.890,00' },
       { ...itemVazio(), descricao: 'Jogos de cama bordados (6 jogos)', ncm: '63023100', baseCalculo: '780,00' },
@@ -1399,8 +1458,15 @@ document.addEventListener('input', (ev) => {
   if (t.id === 'busca-salvas') { renderSalvas(); return; }
   if (t.dataset.cli) { S.cliente[t.dataset.cli] = t.value; salvar(); return; }
   if (t.dataset.cab) {
+    if (t.dataset.cab === 'data' && anoDaData === null) anoDaData = ano(); // ano antes da edição (para reajustar as bases)
     cur().cab[t.dataset.cab] = t.value; delete errosLocais[`cab:${t.dataset.cab}`]; salvar();
     if (SO_COMPARATIVO.test(t.dataset.cab)) renderComparativo();
+    if (/^hoje(ICMS|ISS)$/.test(t.dataset.cab)) {
+      const falta = vazio(cur().cab.hojeICMS) && vazio(cur().cab.hojeISS);
+      const box = document.getElementById('box-hoje');
+      box?.classList.toggle('border-amber-300', falta); box?.classList.toggle('bg-amber-50', falta);
+      box?.classList.toggle('border-slate-200', !falta); box?.classList.toggle('bg-slate-50', !falta);
+    }
     return;
   }
   if (t.dataset.busca !== undefined) {
@@ -1417,7 +1483,15 @@ document.addEventListener('input', (ev) => {
     return;
   }
   if (t.dataset.k !== undefined && t.type !== 'radio') {
-    cur().itens[Number(t.dataset.i)][t.dataset.k] = t.value;
+    const it = cur().itens[Number(t.dataset.i)];
+    // Valor de item da nota editado à mão: passa a ser o valor da venda, e a base sai dele (como nos digitados).
+    if (t.dataset.k === 'baseCalculo' && it.origemBase && S.modo === 'rg') {
+      it.origemBase = ''; it.valorVenda = '';
+      document.getElementById(`origem-${t.dataset.i}`)?.remove();
+      const rot = document.querySelector(`label[for="valor-${t.dataset.i}"]`);
+      if (rot) rot.textContent = ROTULO_VALOR.venda;
+    }
+    it[t.dataset.k] = t.value;
     delete errosLocais[`${t.dataset.i}:${t.dataset.k}`];
     t.classList.remove('campo-erro');
     salvar();
@@ -1434,8 +1508,10 @@ document.addEventListener('change', (ev) => {
   if (t.dataset.compra !== undefined && t.type === 'checkbox') { const c = cur().compras[Number(t.dataset.compra)]; if (c) { c[t.dataset.ck] = t.checked; salvar(); } return; }
   if (t.dataset.compra !== undefined && t.dataset.ck === 'ncm' && /^\d{8}$/.test(t.value.replace(/\D/g, ''))) { sugerirTratamentoCompra(Number(t.dataset.compra)); return; }
   if (t.dataset.ano !== undefined) {
+    const antes = ano();
     const y = Number(t.value);
     cur().cab.data = y === Number(hoje.slice(0, 4)) ? hoje : `${y}-01-15`;
+    reajustarBasesDaNota(antes);
     resultado = null; salvar(); renderTudo();
     return;
   }
@@ -1452,7 +1528,10 @@ document.addEventListener('change', (ev) => {
     return;
   }
   if (t.dataset.redesenha !== undefined) { renderItens(); return; }
-  if (t.dataset.cab === 'data' || (t.dataset.cab === 'tpDoc' && S.modo === 'sn')) { resultado = null; renderTudo(); return; }
+  if (t.dataset.cab === 'data' || (t.dataset.cab === 'tpDoc' && S.modo === 'sn')) {
+    if (t.dataset.cab === 'data') { reajustarBasesDaNota(anoDaData); anoDaData = null; salvar(); }
+    resultado = null; renderTudo(); return;
+  }
   if (t.dataset.cab === 'uf') { cur().cab.municipio = ''; renderCabecalho(); return; }
   if (['aliqCbs', 'aliqIbsUf', 'aliqIbsMun', 'pCBSSN', 'pIBSSN', 'cAtivSN'].includes(t.dataset.cab)) renderItens(); // atualiza os "padrão" dos itens
 });
@@ -1584,9 +1663,10 @@ document.addEventListener('drop', (ev) => {
 
 // ============================================================ status das calculadoras
 async function statusApis() {
+  // Só aparece quando há problema: com as duas no ar, o topo fica limpo.
   const ping = async (nome, url) => {
     const ok = await fetch(url).then((x) => x.ok).catch(() => false);
-    return `<span class="selo ${ok ? 'bg-emerald-200 text-emerald-900' : 'bg-red-200 text-red-900'}">${nome}: ${ok ? 'online' : 'offline'}</span>`;
+    return ok ? '' : `<span class="selo bg-red-200 text-red-900" title="Ligue o Docker e rode docker compose up -d">Calculadora ${nome} fora do ar</span>`;
   };
   const [a, b] = await Promise.all([
     ping('Regime Regular', `${API.rg}/dados-abertos/ufs`),

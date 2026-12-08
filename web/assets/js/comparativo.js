@@ -34,6 +34,27 @@ const CAMPOS_HOJE = ['hojePIS', 'hojeCofins', 'hojeICMS', 'hojeISS', 'hojeIPI'];
 export const temHojeInformado = (it) => CAMPOS_HOJE.some((k) => String(it?.[k] ?? '').trim() !== '');
 
 /**
+ * Valor da venda e impostos de hoje de um item, em centavos: os da nota ou digitados no item; sem eles, a
+ * estimativa pelas alíquotas da operação. Serve ao comparativo e à base de CBS/IBS dos itens digitados
+ * (a calculadora oficial tira ICMS, ISS, IPI e, em 2026, PIS/Cofins da base).
+ * @param it   item da tela (valorVenda e impostos de hoje)
+ * @param valorDigitado  valor do item quando não há valorVenda (o "Valor da venda" digitado), em texto
+ */
+export function impostosHoje(it, valorDigitado, cab) {
+  const regime = REGIMES_HOJE[cab.hojeRegime] || null;
+  const v = centavosDe(it.valorVenda) ?? centavosDe(valorDigitado) ?? 0;
+  if (temHojeInformado(it)) {
+    return { v, informado: true, h: { pis: centavosDe(it.hojePIS) || 0, cofins: centavosDe(it.hojeCofins) || 0, icms: centavosDe(it.hojeICMS) || 0, iss: centavosDe(it.hojeISS) || 0, ipi: centavosDe(it.hojeIPI) || 0 } };
+  }
+  const produto = !!String(it.ncm || '').trim();
+  const icms = produto ? aplica(v, pct(cab.hojeICMS)) : 0;
+  const iss = produto ? 0 : aplica(v, pct(cab.hojeISS));
+  // PIS/Cofins sem o ICMS na base (STF, Tema 69).
+  const basePC = Math.max(0, v - icms);
+  return { v, informado: false, semRegime: !regime, h: { pis: regime ? aplica(basePC, regime.pis) : 0, cofins: regime ? aplica(basePC, regime.cofins) : 0, icms, iss, ipi: 0 } };
+}
+
+/**
  * @param res      resultado do cálculo (interp, itensEnviados, indices, cab)
  * @param itensTela itens atuais da tela (os campos "hoje" podem ser ajustados depois de calcular)
  * @param cab      cabeçalho atual (hojeRegime, hojeICMS, hojeISS)
@@ -41,12 +62,11 @@ export const temHojeInformado = (it) => CAMPOS_HOJE.some((k) => String(it?.[k] ?
  */
 export function compararRG(res, itensTela, cab, compras = null) {
   const ano = Number(String(res.cab?.data || '').slice(0, 4));
-  const regime = REGIMES_HOJE[cab.hojeRegime] || null;
   const aliqICMS = pct(cab.hojeICMS);
   const aliqISS = pct(cab.hojeISS);
   const hoje = { pis: 0, cofins: 0, ipi: 0, icms: 0, iss: 0 };
   const novo = { cbs: 0, ibs: 0, is: 0 };
-  let venda = 0, base = 0, exatos = 0, estimados = 0, semPisCofins = 0, comIPI = 0;
+  let venda = 0, base = 0, exatos = 0, estimados = 0, semPisCofins = 0, comIPI = 0, estProd = 0, estServ = 0;
   const itens = [];
 
   for (const r of res.interp.itens) {
@@ -57,28 +77,16 @@ export function compararRG(res, itensTela, cab, compras = null) {
     const cbs = Math.round(Number(s.vCBS || 0) * 100);
     const ibs = Math.round(Number(s.vIBS || 0) * 100);
     const is = Math.round(Number(s.vIS || 0) * 100);
-    // Valor da venda: o da nota (produto + frete + outras − desconto) ou, digitado, o próprio valor do item.
-    const v = centavosDe(it.valorVenda) ?? centavosDe(enviado.baseCalculo) ?? 0;
-    let h;
-    if (temHojeInformado(it)) {
-      exatos++;
-      h = { pis: centavosDe(it.hojePIS) || 0, cofins: centavosDe(it.hojeCofins) || 0, icms: centavosDe(it.hojeICMS) || 0, iss: centavosDe(it.hojeISS) || 0, ipi: centavosDe(it.hojeIPI) || 0 };
-    } else {
-      estimados++;
-      const produto = !!enviado.ncm;
-      const icms = produto ? aplica(v, aliqICMS) : 0;
-      const iss = produto ? 0 : aplica(v, aliqISS);
-      // PIS/Cofins sem o ICMS na base (STF, Tema 69).
-      const basePC = Math.max(0, v - icms);
-      if (!regime) semPisCofins++;
-      h = { pis: regime ? aplica(basePC, regime.pis) : 0, cofins: regime ? aplica(basePC, regime.cofins) : 0, icms, iss, ipi: 0 };
-    }
+    // Valor da venda: o da nota (produto + frete + outras − desconto) ou o valor digitado no item.
+    const { v, h, informado, semRegime } = impostosHoje({ ...it, ncm: enviado.ncm }, enviado.valorDigitado ?? enviado.baseCalculo, cab);
+    if (informado) exatos++;
+    else { estimados++; if (semRegime) semPisCofins++; if (String(enviado.ncm || '').trim()) estProd++; else estServ++; }
     if (h.ipi) comIPI++;
     for (const k of Object.keys(hoje)) hoje[k] += h[k];
     novo.cbs += cbs; novo.ibs += ibs; novo.is += is;
     venda += v;
     base += Math.round(Number(s.vBC || 0) * 100);
-    itens.push({ indice: r.indice, venda: v, hoje: h, cbs, ibs, is, informado: temHojeInformado(it) });
+    itens.push({ indice: r.indice, venda: v, hoje: h, cbs, ibs, is, informado, digitado: !!enviado.valorDigitado });
   }
 
   const debHoje = hoje.pis + hoje.cofins + hoje.ipi + hoje.icms + hoje.iss;
@@ -120,7 +128,9 @@ export function compararRG(res, itensTela, cab, compras = null) {
     venda, base, hoje, debHoje, debAno, creditos, totalHoje, noAno, totalAno, novo,
     diferenca: totalAno - totalHoje,
     itens, exatos, estimados, semPisCofins, comIPI,
-    semICMSISS: estimados > 0 && !aliqICMS && !aliqISS,
+    // Produto estimado sem ICMS de hoje, ou serviço estimado sem ISS (0 digitado conta como informado):
+    // a carga de hoje sai menor que a real.
+    semICMSISS: (estProd > 0 && String(cab.hojeICMS ?? '').trim() === '') || (estServ > 0 && String(cab.hojeISS ?? '').trim() === ''),
   };
 }
 
