@@ -2,6 +2,19 @@
 
 Como usar o Simulador da Reforma Tributária no dia a dia. Para instalar, veja o [README](../README.md).
 
+## Ajuda na própria tela
+
+Feita para quem está começando no escritório:
+- **Passo a passo:** antes do primeiro cálculo, o painel da direita mostra "Como usar, em 4 passos" e o botão
+  **Ver um exemplo pronto**, que preenche tudo para treinar.
+- **"?" ao lado dos termos técnicos** (ICMS e ISS de hoje, PIS e Cofins, NCM, tratamento tributário, DAS, partilha,
+  CBS do DAS, valor da venda, compras): abre uma explicação curta logo abaixo, com onde achar o dado. Clique de novo
+  para fechar.
+- **O que falta:** se o cálculo sair sem o ICMS ou o ISS de hoje (ou, no Simples, sem o DAS de hoje), o resultado
+  avisa no topo, no lugar do "Pronto!", e o botão **Preencher agora** leva até o campo.
+- **Mensagens:** dizem o que fazer ("clique em Calcular de novo"), sem termos de informática. O detalhe técnico fica
+  em letra pequena, para quem dá suporte.
+
 ## Uma tela só
 
 A tela é feita para **computador ou notebook**, com largura a partir de 1280 px. Os dados ficam na coluna da esquerda e o
@@ -12,7 +25,11 @@ com menos de 1024 px, como celular ou janela estreita, aparece só o aviso "Use 
 1. **Cliente**: nome, CNPJ opcional e responsável. Ao importar uma nota, nome e CNPJ vêm do emitente.
 2. **Empresa e venda**: Lucro Presumido/Real ou Simples, ano (2026 a 2028; no Simples, 2027 e 2028, porque a calculadora
    oficial do Simples só calcula a partir de 2027), cidade e para quem vende. No Simples:
-   atividade e alíquotas efetivas de CBS e IBS do PGDAS-D, que valem para todos os itens. Em **Mais opções da
+   atividade, o **DAS de hoje** (alíquota efetiva e partes de PIS + Cofins e de ICMS/ISS, do extrato do PGDAS-D) e a CBS
+   e o IBS dentro do DAS, que valem para todos os itens. Quem não sabe os percentuais abre **Não sabe os percentuais?
+   Calcule pelo DAS do mês** e informa quatro valores da guia: receita do mês, total do DAS, PIS + Cofins e ICMS ou
+   ISS. A **CBS dentro do DAS** é preenchida sozinha (alíquota efetiva × parte de PIS + Cofins), a menos que o contador
+   digite outro valor. O IBS do DAS em branco vale 0. Em **Mais opções da
    operação** ficam a data exata, a venda para o governo, as alíquotas padrão (regular) e a situação no Simples
    (CRT 1, sublimite ou CBS/IBS por fora). No Simples, a partir de 2027, ficam ali também o estado, a cidade e as
    alíquotas de CBS e IBS usadas para comparar com recolher por fora do DAS.

@@ -16,6 +16,7 @@
 //   comparativo  hoje × reforma: contas (presumido, real, serviço, 2026, nota), painel, relatório, planilha, XML, Simples
 //   projecao     ano a ano 2026-2033: IBS por ano, ICMS/ISS caindo, pedidos à calculadora, quadro, relatório
 //   compras      créditos das compras: contas, XML de compra (regular e Simples), comparativo, Real, projeção
+//   usabilidade  quem está começando: passo a passo, rótulos, "?" dos termos, ICMS esquecido, DAS do mês, mensagens
 //   salvas       simulações salvas (salvar, status, lista, busca, abrir, excluir, arquivo), planilha CSV, dados corrompidos
 import puppeteer from 'puppeteer-core';
 import { existsSync, readFileSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
@@ -26,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.BASE || 'http://localhost:8000';
 const VERBOSO = process.env.VERBOSO === '1';
-const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,acesso,layout,salvas,comparativo,projecao,compras,foradas,projecaosn').split(',');
+const GRUPOS = (process.env.GRUPOS || 'unidades,requisicoes,respostas,ataques,http,acesso,layout,salvas,comparativo,projecao,compras,foradas,projecaosn,usabilidade').split(',');
 const SEMENTE = Number(process.env.SEMENTE || 20261125);
 const NAVEGADOR = process.env.NAVEGADOR || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -468,7 +469,7 @@ async function grupoAtaques() {
   // limite de pedidos: 429 duas vezes e depois responde
   let vezes = 0;
   interceptar = (req) => (/observabilidade\/regime-geral$/.test(req.url()) && vezes++ < 2 ? { status: 429, contentType: 'application/json', body: '{}' } : undefined);
-  await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '100' }]));
+  await abrirCom(estadoRG([{ ncm: '84713012', baseCalculo: '100' }], { hojeICMS: '18' }));
   await calcularNaTela();
   registrar(G, '429 (limite de pedidos): a tela espera e tenta de novo sozinha', /Pronto!/.test(await texto('#resultado')), `${vezes} tentativas | ${await texto('#msg-acao')}`);
   // índice de produtos não carrega e depois volta
@@ -1285,9 +1286,119 @@ async function grupoAcesso() {
   registrar(G, 'no navegador, com senha: sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
 }
 
+// ------------------------------------------------------------------ usabilidade (quem está começando)
+async function grupoUsabilidade() {
+  const G = 'usabilidade';
+  const visivel = (sel) => pagina.$eval(sel, (e) => !!(e.offsetWidth || e.offsetHeight)).catch(() => false);
+  // Campo sem nome visível é campo que o iniciante não sabe preencher.
+  const semRotulo = () => pagina.evaluate(() => [...document.querySelectorAll('main input, main select, main textarea')]
+    .filter((e) => e.type !== 'file' && e.type !== 'hidden' && (e.offsetWidth || e.offsetHeight))
+    .filter((e) => !(e.id && document.querySelector(`label[for="${e.id}"]`)) && !e.closest('label') && !e.getAttribute('aria-label'))
+    .map((e) => e.id || e.name || e.outerHTML.slice(0, 60)));
+
+  // ---- primeira vez: a tela diz por onde começar
+  await abrirCom(undefined);
+  const guia = await texto('#resultado-vazio');
+  registrar(G, 'tela vazia mostra "Como usar, em 4 passos", com o exemplo pronto à mão',
+    /Como usar, em 4 passos/.test(guia) && /Importar XML da nota/.test(guia) && /Apresentar ao cliente/.test(guia) && (await visivel('#btn-exemplo-guia')), guia.slice(0, 200));
+  await pagina.click('#btn-exemplo-guia');
+  await esperarTela(); await espera(800);
+  const nomeEx = await pagina.$eval('#cli-nome', (e) => e.value).catch(() => '');
+  registrar(G, '"Ver um exemplo pronto" do passo a passo preenche a simulação', (await pagina.$$('#itens article')).length === 6 && /Mercadinho/.test(nomeEx), nomeEx);
+  await calcularNaTela();
+  registrar(G, 'exemplo pronto calcula sem nenhum aviso pendente ("Pronto!")', /Pronto!/.test(await texto('#resultado')) && !/falta/i.test((await texto('#resultado')).slice(0, 120)), (await texto('#resultado')).slice(0, 160));
+  registrar(G, 'depois de calcular, o passo a passo dá lugar ao resultado', !(await visivel('#resultado-vazio')), '');
+
+  // ---- todo campo tem nome, nos dois regimes
+  await abrirCom(estadoRG([item({ ncm: '04061090', cClassTrib: '200003', baseCalculo: '100', descricao: 'Queijo' })], { hojeRegime: 'presumido', hojeICMS: '18' }));
+  await pagina.click('[data-acao="add-compra"]').catch(() => null);
+  await espera(300);
+  const faltaRG = await semRotulo();
+  registrar(G, 'regime regular: todo campo da tela tem rótulo', faltaRG.length === 0, faltaRG.join(', '));
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '100', descricao: 'Vestido' }]));
+  await pagina.evaluate(() => { const d = document.querySelector('[data-lembrar="das-mes"]'); if (d) d.open = true; });
+  const faltaSN = await semRotulo();
+  registrar(G, 'Simples: todo campo da tela tem rótulo (inclusive o "Calcular pelo DAS do mês")', faltaSN.length === 0, faltaSN.join(', '));
+
+  // ---- "?" explica os termos sem tirar o usuário do lugar
+  await abrirCom(estadoRG([item({ ncm: '04061090', cClassTrib: '200003', baseCalculo: '100', descricao: 'Queijo' })]));
+  const termos = await pagina.$$eval('[data-ajuda]', (bs) => bs.map((b) => b.dataset.ajuda));
+  const esperados = ['ano', 'tpDoc', 'icmsHoje', 'issHoje', 'pisCofinsHoje', 'produto', 'ncm', 'valorVenda', 'tratamento'];
+  registrar(G, 'termos técnicos do regime regular têm o botão "?"', esperados.every((k) => termos.includes(k)), JSON.stringify(termos));
+  await pagina.click('[data-ajuda="icmsHoje"]');
+  await espera(150);
+  const aberta = await pagina.$eval('[data-ajuda-texto="icmsHoje"]', (e) => e.innerText).catch(() => '');
+  const foco = await pagina.evaluate(() => document.activeElement?.id || '');
+  registrar(G, '"?" do ICMS abre a explicação (com o "digite 0") e não joga o cursor no campo',
+    /nota fiscal/.test(aberta) && /digite 0/.test(aberta) && foco !== 'cab-hojeICMS' && (await pagina.$eval('[data-ajuda="icmsHoje"]', (b) => b.getAttribute('aria-expanded'))) === 'true', `${aberta.slice(0, 80)} | foco ${foco}`);
+  await pagina.click('[data-ajuda="icmsHoje"]');
+  await espera(150);
+  registrar(G, 'clicar de novo fecha a explicação', !(await pagina.$('[data-ajuda-texto="icmsHoje"]')), '');
+  await pagina.click('[data-ajuda="tratamento"]');
+  await espera(150);
+  registrar(G, '"?" do tratamento explica em palavras simples', /cesta básica/.test(await pagina.$eval('[data-ajuda-texto="tratamento"]', (e) => e.innerText).catch(() => '')), '');
+
+  // ---- iniciante esquece o ICMS: o resultado diz o que falta e leva até o campo
+  await abrirCom(estadoRG([item({})], { hojeRegime: 'presumido', hojeICMS: '', hojeISS: '' }));
+  await pagina.type('#busca-0', 'arroz');
+  await pagina.waitForSelector('#sug-0 [data-sug]', { visible: true, timeout: 15000 });
+  await pagina.click('#sug-0 [data-sug="0"]');
+  await espera(800);
+  await pagina.type('#valor-0', '100');
+  await calcularNaTela();
+  const r1 = await texto('#resultado');
+  registrar(G, 'calculou sem ICMS: o resultado avisa no topo ("falta o ICMS de hoje"), sem "Pronto!"',
+    /Calculado, mas falta o ICMS de hoje/.test(r1) && !/Pronto!/.test(r1), r1.slice(0, 200));
+  await pagina.click('[data-acao="ir-hoje"]');
+  await espera(600);
+  registrar(G, '"Preencher agora" leva o cursor ao ICMS de hoje', (await pagina.evaluate(() => document.activeElement?.id)) === 'cab-hojeICMS', await pagina.evaluate(() => document.activeElement?.id || ''));
+  await pagina.keyboard.type('0');
+  await espera(300);
+  registrar(G, 'informar o ICMS pede novo cálculo', await visivel('#aviso-desatualizado'), '');
+  await calcularNaTela();
+  registrar(G, 'com o ICMS informado (0), sai o "Pronto!"', /Pronto!/.test(await texto('#resultado')), (await texto('#resultado')).slice(0, 120));
+  registrar(G, 'fluxo do iniciante sem erros de JavaScript', !errosJs.length, errosJs.join(' | '));
+
+  // ---- Simples: os percentuais saem do DAS do mês, e a CBS do DAS sai sozinha
+  await abrirCom(estadoSN([{ ncm: '62044200', baseCalculo: '1.000,00', descricao: 'Vestidos' }], { pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '', hojePartilhaICMSISS: '' }));
+  const antesDas = await texto('#resultado-vazio');
+  await pagina.evaluate(() => { document.querySelector('[data-lembrar="das-mes"]').open = true; });
+  await pagina.type('#das-receita', '50.000,00');
+  await pagina.type('#das-total', '2.000,00');
+  await pagina.type('#das-pc', '310,00');
+  await pagina.type('#das-icms', '680,00');
+  await pagina.click('[data-acao="das-mes"]');
+  await espera(800);
+  const v = await pagina.evaluate(() => ['hojeDAS', 'hojePartilhaPC', 'hojePartilhaICMSISS', 'pCBSSN'].map((k) => document.getElementById(`cab-${k}`).value));
+  registrar(G, 'DAS do mês (R$ 2.000 de R$ 50.000; PIS+Cofins R$ 310; ICMS R$ 680) vira 4%, 15,5%, 34% e CBS do DAS 0,62%',
+    v.join('|') === '4|15,5|34|0,62' && /Calculada: 4% × 15,5% = 0,62%/.test(await texto('#ajuda-pCBSSN')), `${v.join('|')} ${antesDas.length}`);
+  const ps = obs(await calcularNaTela());
+  registrar(G, 'IBS do DAS em branco vale 0: o Simples calcula sem pedir mais nada',
+    ps.length >= 1 && /Pronto!/.test(await texto('#resultado')), (await texto('#msg-acao')) + ' ' + (await texto('#cabecalho')).slice(0, 120));
+  await pagina.click('#cab-pCBSSN', { clickCount: 3 });
+  await pagina.type('#cab-pCBSSN', '0,5');
+  await pagina.click('#cab-hojeDAS', { clickCount: 3 });
+  await pagina.type('#cab-hojeDAS', '6');
+  await espera(200);
+  registrar(G, 'CBS do DAS digitada pelo contador não é trocada pelo cálculo automático', (await pagina.$eval('#cab-pCBSSN', (e) => e.value)) === '0,5', await pagina.$eval('#cab-pCBSSN', (e) => e.value));
+  await pagina.evaluate(() => { document.querySelector('[data-lembrar="das-mes"]').open = true; document.getElementById('das-receita').value = '100'; document.getElementById('das-total').value = '500'; document.getElementById('das-pc').value = '10'; });
+  await pagina.click('[data-acao="das-mes"]');
+  await espera(200);
+  registrar(G, 'DAS do mês impossível (maior que a receita): explica e não preenche', /não pode ser maior que a receita/.test(await texto('#msg-das-mes')) && (await pagina.$eval('#cab-hojeDAS', (e) => e.value)) === '6', await texto('#msg-das-mes'));
+
+  // ---- mensagens sem jargão de informática
+  interceptar = (req) => (/observabilidade\/regime-geral$/.test(req.url()) ? 'abortar' : undefined);
+  await abrirCom(estadoRG([item({ ncm: '84713012', baseCalculo: '100' })], { hojeICMS: '18' }));
+  await calcularNaTela();
+  const m = await pagina.$eval('#msg-acao span', (e) => e.innerText).catch(() => '');
+  registrar(G, 'calculadora fora do ar: diz o que fazer, sem "HTTP" nem "serviços" na mensagem principal',
+    /clique em Calcular de novo/.test(m) && !/HTTP|serviços|Docker/i.test(m), m);
+  interceptar = null;
+}
+
 // ------------------------------------------------------------------ execução
 const inicio = Date.now();
-const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, acesso: grupoAcesso, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao, compras: grupoCompras, foradas: grupoForaDAS, projecaosn: grupoProjecaoSN };
+const mapa = { unidades: grupoUnidades, requisicoes: grupoRequisicoes, respostas: grupoRespostas, ataques: grupoAtaques, http: grupoHttp, acesso: grupoAcesso, layout: grupoLayout, salvas: grupoSalvas, comparativo: grupoComparativo, projecao: grupoProjecao, compras: grupoCompras, foradas: grupoForaDAS, projecaosn: grupoProjecaoSN, usabilidade: grupoUsabilidade };
 for (const g of GRUPOS) {
   if (!mapa[g]) continue;
   try { await mapa[g](); } catch (e) { registrar(g, 'execução do grupo', false, e.stack); }

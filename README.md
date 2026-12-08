@@ -19,7 +19,7 @@
 > Projeto independente, **não oficial da Receita Federal**. O resultado é uma estimativa: não é apuração, não é
 > guia de pagamento e não substitui a análise do contador.
 
-**Versão atual:** 0.11.0 (em desenvolvimento) · Histórico em [CHANGELOG.md](CHANGELOG.md)
+**Versão atual:** 0.12.0 (em desenvolvimento) · Histórico em [CHANGELOG.md](CHANGELOG.md)
 
 **Atualizado com** (verificado em 02/12/2026):
 
@@ -35,7 +35,8 @@
 
 - **Escritórios de contabilidade** que querem mostrar ao cliente, numa conversa, quanto a reforma muda os tributos
   sobre as vendas dele, com um relatório em PDF para entregar.
-- **Quem está começando no escritório:** a tela foi feita para que um estagiário consiga usar sozinho, com
+- **Quem está começando no escritório:** passo a passo na tela, "?" ao lado de cada termo técnico e avisos do que
+  falta preencher. A tela foi feita para que um estagiário consiga usar sozinho, com
   importação da nota, busca do produto pelo nome e tratamento tributário sugerido.
 
 **Não é** emissor de nota fiscal, sistema de apuração ou de escrituração, e não substitui o PGDAS-D nem o SPED.

@@ -11,6 +11,7 @@ import { lerNFe, baseOficial, baseDigitada, receitaSimples, lerColagem, LIMITES 
 import { valorBR, valorTela, resumir, texto } from './formato.js';
 import { VERSAO, CALCULADORAS } from './versao.js';
 import * as Salvas from './simulacoes.js';
+import { botaoAjuda, alternarAjuda } from './ajuda.js';
 import { compararRG, compararSN, impostosHoje, REGIMES_HOJE } from './comparativo.js';
 import { calcularProjecao, baseNoAno, linhasProjecao, projecaoHTML, IBS_REFERENCIA_PADRAO, referenciaValida, resultadoForaSN, linhasProjecaoSN, projecaoSNHTML } from './projecao.js';
 import { compraVazia, normalizarCompras, compraCalculavel, comprasParaApi, creditosHoje, LIMITE_COMPRAS } from './compras.js';
@@ -45,7 +46,7 @@ const estadoInicial = () => ({
   cliente: { nome: '', cnpj: '', responsavel: '', obs: '' },
   rg: { cab: { data: DATA_PADRAO, hora: '12:00', uf: 'RN', municipio: '2402006', tpDoc: '55', tpEnteGov: '', ...ALIQ_PADRAO, hojeRegime: 'presumido', hojeICMS: '', hojeISS: '', ibsReferencia: IBS_REFERENCIA_PADRAO, hojeIndustria: false }, itens: [itemVazio()], compras: [] },
   // Simples: uf, município e alíquotas servem ao lado "recolher CBS/IBS por fora do DAS" (calculadora do Regime Regular).
-  sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '', hojePartilhaICMSISS: '', uf: 'RN', municipio: '2402006', ...ALIQ_PADRAO, ibsReferencia: IBS_REFERENCIA_PADRAO }, itens: [itemVazio()], compras: [] },
+  sn: { cab: { data: DATA_PADRAO, tpDoc: '55', CRT: '1', tpRegimeIBSCBS: '', tpEnteGov: '', cAtivSN: '', pCBSSN: '', pIBSSN: '', hojeDAS: '', hojePartilhaPC: '', hojePartilhaICMSISS: '', pCBSSNAuto: false, uf: 'RN', municipio: '2402006', ...ALIQ_PADRAO, ibsReferencia: IBS_REFERENCIA_PADRAO }, itens: [itemVazio()], compras: [] },
 });
 
 /**
@@ -405,9 +406,14 @@ function renderAbas() {
 }
 
 // ============================================================ render: operação
+// Campos com termo técnico ganham o botão "?" (explicação em ajuda.js).
+const AJUDA_CAMPO = {
+  ano: 'ano', tpDoc: 'tpDoc', hojeICMS: 'icmsHoje', hojeISS: 'issHoje', hojeRegime: 'pisCofinsHoje', cAtivSN: 'atividadeSN',
+  hojeDAS: 'hojeDAS', hojePartilhaPC: 'partilhaPC', hojePartilhaICMSISS: 'partilhaICMS', pCBSSN: 'pCBSSN', pIBSSN: 'pIBSSN',
+};
 function campoCab(k, rotulo, html, col = '') {
   const err = errosLocais[`cab:${k}`];
-  return `<div class="${col}"><label class="rotulo" for="cab-${k}">${rotulo}</label>${html.replace('class="campo"', `class="campo${err ? ' campo-erro' : ''}"`)}${err ? `<p class="mt-1 text-xs text-red-700">${esc(err)}</p>` : ''}</div>`;
+  return `<div class="${col}"><label class="rotulo" for="cab-${k}">${rotulo}${botaoAjuda(AJUDA_CAMPO[k])}</label>${html.replace('class="campo"', `class="campo${err ? ' campo-erro' : ''}"`)}${err ? `<p class="mt-1 text-xs text-red-700">${esc(err)}</p>` : ''}</div>`;
 }
 const inp = (k, v, attrs = '') => `<input id="cab-${k}" data-cab="${k}" class="campo" value="${esc(v)}" ${attrs}>`;
 const sel = (k, v, ops) => `<select id="cab-${k}" data-cab="${k}" class="campo">${ops.map(([val, t]) => `<option value="${esc(val)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
@@ -428,6 +434,50 @@ const detalhes = (id, resumo, corpo, classe = '') => `
 
 // Situação da empresa no Simples (CRT e regime do IBS/CBS juntos, em linguagem do dia a dia)
 const SITUACAO_SN = [['1|', 'Simples Nacional (CRT 1)'], ['2|', 'Excesso de sublimite (CRT 2)'], ['3|2', 'Recolhe CBS/IBS por fora do Simples (CRT 3)']];
+
+// ------------------------------------------------------------ Simples: CBS do DAS a partir do DAS de hoje
+const numBR = (v) => { const s = valorBR(v); return /^\d{1,13}(\.\d{1,6})?$/.test(s) ? Number(s) : null; };
+const pctTela = (n) => n.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
+/** CBS dentro do DAS = alíquota efetiva × parte de PIS + Cofins (a CBS ocupa o lugar do PIS e da Cofins no DAS). */
+function cbsDoDas(c) {
+  const ef = numBR(c.hojeDAS), pc = numBR(c.hojePartilhaPC);
+  return ef !== null && pc !== null && ef <= 100 && pc <= 100 ? Math.round(ef * pc * 100) / 10000 : null;
+}
+function textoCbsDoDas(c) {
+  const v = cbsDoDas(c);
+  return v === null
+    ? 'Preencha o DAS de hoje acima e o sistema calcula a CBS. Ou digite o valor.'
+    : c.pCBSSNAuto ? `Calculada: ${pctTela(numBR(c.hojeDAS))}% × ${pctTela(numBR(c.hojePartilhaPC))}% = ${pctTela(v)}%.` : `Pelo DAS de hoje seria ${pctTela(v)}%.`;
+}
+/** Preenche a CBS do DAS quando está em branco ou foi o sistema que preencheu. */
+function preencherCbsDoDas() {
+  const c = cur().cab;
+  if (S.modo !== 'sn' || !(vazio(c.pCBSSN) || c.pCBSSNAuto)) return;
+  const v = cbsDoDas(c);
+  if (v === null) return;
+  c.pCBSSN = pctTela(v); c.pCBSSNAuto = true;
+  const el = document.getElementById('cab-pCBSSN');
+  if (el) { el.value = c.pCBSSN; el.classList.remove('campo-erro'); }
+  delete errosLocais['cab:pCBSSN'];
+}
+function dasDoMes() {
+  const val = (id) => numBR(document.getElementById(id)?.value);
+  const rec = val('das-receita'), tot = val('das-total'), pc = val('das-pc'), icms = val('das-icms');
+  const msg = document.getElementById('msg-das-mes');
+  if (!rec || !tot || pc === null || tot > rec || pc > tot || (icms ?? 0) > tot) {
+    msg.innerHTML = '<span class="text-red-700">Preencha a receita do mês, o total do DAS e o PIS + Cofins (o ICMS/ISS é opcional). O DAS não pode ser maior que a receita.</span>';
+    return;
+  }
+  const c = cur().cab;
+  const r4 = (n) => pctTela(Math.round(n * 10000) / 10000);
+  c.hojeDAS = r4((tot / rec) * 100);
+  c.hojePartilhaPC = r4((pc / tot) * 100);
+  if (icms !== null) c.hojePartilhaICMSISS = r4((icms / tot) * 100);
+  if (vazio(c.pCBSSN) || c.pCBSSNAuto) { c.pCBSSN = ''; c.pCBSSNAuto = false; }
+  preencherCbsDoDas();
+  salvar();
+  renderCabecalho().then(() => { renderComparativo(); const m = document.getElementById('msg-das-mes'); if (m) m.innerHTML = '<span class="text-emerald-800">Percentuais preenchidos.</span>'; });
+}
 
 async function renderCabecalho() {
   const c = cur().cab;
@@ -477,18 +527,29 @@ async function renderCabecalho() {
       campoCab('ano', 'Ano da venda', campoAno(c)),
       campoCab('tpDoc', 'Para quem a empresa vende?', sel('tpDoc', c.tpDoc, OPS_DESTINO), 'col-span-2'),
       campoCab('cAtivSN', 'Atividade no Simples', sel('cAtivSN', c.cAtivSN, opsAtiv), 'col-span-2 md:col-span-3'),
-      campoCab('pCBSSN', 'Alíquota efetiva da CBS no DAS (%)',
-        `${inp('pCBSSN', c.pCBSSN, 'inputmode="decimal" placeholder="Ex.: 0,62"')}<span class="ajuda">Do extrato do PGDAS-D, conforme anexo e faixa.</span>`, 'col-span-2 md:col-span-3'),
-      campoCab('pIBSSN', 'Alíquota efetiva do IBS no DAS (%)',
-        `${inp('pIBSSN', c.pIBSSN, 'inputmode="decimal" placeholder="Ex.: 0"')}<span class="ajuda">Também do PGDAS-D. Pode ser 0.</span>`, 'col-span-2 md:col-span-3'),
-      `<div class="col-span-2 rounded border border-slate-200 bg-slate-50 p-3 md:col-span-6">
-        <p class="rotulo">DAS de hoje, para comparar com a reforma <span class="font-normal text-slate-500">(do extrato do PGDAS-D)</span></p>
+      `<div id="box-das" class="col-span-2 rounded border p-3 md:col-span-6 ${vazio(c.hojeDAS) || vazio(c.hojePartilhaPC) ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-slate-50'}">
+        <p class="rotulo">DAS de hoje <span class="font-normal text-slate-500">· do extrato do PGDAS-D do último mês</span></p>
         <div class="grid grid-cols-2 gap-3 md:grid-cols-6">
-          ${campoCab('hojeDAS', 'Alíquota efetiva do DAS hoje (%)', `${inp('hojeDAS', c.hojeDAS, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 7,3"')}<span class="ajuda">Conforme anexo e faixa da empresa.</span>`, 'col-span-2')}
-          ${campoCab('hojePartilhaPC', 'PIS + Cofins: parte do DAS (%)', `${inp('hojePartilhaPC', c.hojePartilhaPC, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 15,5"')}<span class="ajuda">Soma da partilha de PIS e Cofins na faixa (Anexo I, faixa 1: 2,76 + 12,74).</span>`, 'col-span-2')}
-          ${campoCab('hojePartilhaICMSISS', 'ICMS ou ISS: parte do DAS (%)', `${inp('hojePartilhaICMSISS', c.hojePartilhaICMSISS, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 34"')}<span class="ajuda">Partilha do ICMS (comércio, indústria) ou do ISS (serviços) na faixa (Anexo I, faixa 1: 34). Usada na projeção.</span>`, 'col-span-2')}
+          ${campoCab('hojeDAS', 'Alíquota efetiva do DAS (%)', inp('hojeDAS', c.hojeDAS, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 7,3"'), 'col-span-2')}
+          ${campoCab('hojePartilhaPC', 'Parte de PIS + Cofins no DAS (%)', inp('hojePartilhaPC', c.hojePartilhaPC, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 15,5"'), 'col-span-2')}
+          ${campoCab('hojePartilhaICMSISS', 'Parte de ICMS ou ISS no DAS (%)', inp('hojePartilhaICMSISS', c.hojePartilhaICMSISS, 'inputmode="decimal" maxlength="7" placeholder="Ex.: 34"'), 'col-span-2')}
         </div>
+        ${detalhes('das-mes', 'Não sabe os percentuais? Calcule pelo DAS do mês', `
+          <div class="grid grid-cols-2 gap-3 rounded border border-slate-200 bg-white p-3 md:grid-cols-4">
+            <div><label class="rotulo" for="das-receita">Receita do mês (R$)</label><input id="das-receita" class="campo text-right" inputmode="decimal" placeholder="Ex.: 50.000,00"></div>
+            <div><label class="rotulo" for="das-total">Valor total do DAS (R$)</label><input id="das-total" class="campo text-right" inputmode="decimal" placeholder="Ex.: 2.000,00"></div>
+            <div><label class="rotulo" for="das-pc">PIS + Cofins no DAS (R$)</label><input id="das-pc" class="campo text-right" inputmode="decimal" placeholder="Ex.: 310,00"></div>
+            <div><label class="rotulo" for="das-icms">ICMS ou ISS no DAS (R$)</label><input id="das-icms" class="campo text-right" inputmode="decimal" placeholder="Ex.: 680,00"></div>
+            <div class="col-span-2 flex flex-wrap items-center gap-2 md:col-span-4">
+              <button type="button" data-acao="das-mes" class="btn-sec">Preencher os percentuais</button>
+              <span id="msg-das-mes" class="text-xs text-slate-600">Os valores estão no extrato do PGDAS-D ou na própria guia do DAS (composição por tributo).</span>
+            </div>
+          </div>`, 'mt-2')}
       </div>`,
+      campoCab('pCBSSN', 'CBS dentro do DAS a partir de 2027 (%)',
+        `${inp('pCBSSN', c.pCBSSN, 'inputmode="decimal" placeholder="Ex.: 0,62"')}<span id="ajuda-pCBSSN" class="ajuda">${textoCbsDoDas(c)}</span>`, 'col-span-2 md:col-span-3'),
+      campoCab('pIBSSN', 'IBS dentro do DAS em 2027 e 2028 (%)',
+        `${inp('pIBSSN', c.pIBSSN, 'inputmode="decimal" placeholder="0"')}<span class="ajuda">Na dúvida, deixe 0.</span>`, 'col-span-2 md:col-span-3'),
       `<div class="col-span-2 md:col-span-6">${detalhes('op-mais', `Mais opções da operação ${comAliq ? `<span class="font-normal text-slate-500">· por fora do DAS: CBS ${aliqBR(c.aliqCbs)}%, IBS ${aliqBR(c.aliqIbsUf)}% + ${aliqBR(c.aliqIbsMun)}%</span>` : ''}`, `
         <div class="grid grid-cols-2 gap-3 rounded border border-slate-200 p-3 md:grid-cols-6">
           ${campoCab('data', 'Data exata da venda', inp('data', c.data, 'type="date"'))}
@@ -542,7 +603,7 @@ async function blocoTratamento(i, it) {
   const opcao = (o) => `<option value="${esc(o.cClassTrib)}" ${o.cClassTrib === it.cClassTrib ? 'selected' : ''}>${esc(o.rotulo)} · ${esc(o.detalhe)} (${esc(o.cClassTrib)})</option>`;
   return `
     <div class="mt-3">
-      <label class="rotulo" for="trat-${i}">Tratamento tributário</label>
+      <label class="rotulo" for="trat-${i}">Tratamento tributário (benefício na reforma)${botaoAjuda('tratamento')}</label>
       <select id="trat-${i}" data-trat="${i}" class="campo">
         ${[...opcoes, ...extra].map(opcao).join('')}
         ${condicionais.length ? `<optgroup label="Só se a empresa se enquadrar na condição">${condicionais.map(opcao).join('')}</optgroup>` : ''}
@@ -637,8 +698,8 @@ async function renderItens() {
     if (entrada?.is) temIS.add(entrada.codigo);
     const erros = errosDoItem(i);
     const chip = tipo
-      ? `<div class="mt-1 flex items-start gap-2 text-xs text-slate-600">
-           <span class="flex-none rounded bg-slate-100 px-1.5 py-0.5 font-mono">${tipo === 'produto' ? 'NCM' : 'NBS'} ${esc(formatarCodigo(tipo, codigoItem(it)))}</span>
+      ? `<div data-ancora-ajuda class="mt-1 flex items-start gap-2 text-xs text-slate-600">
+           <span class="flex-none rounded bg-slate-100 px-1.5 py-0.5 font-mono">${tipo === 'produto' ? 'NCM' : 'NBS'} ${esc(formatarCodigo(tipo, codigoItem(it)))}</span>${botaoAjuda('ncm')}
            <span class="line-clamp-2">${entrada ? esc(rotuloIndice(entrada)) : '<span class="text-red-700">código não encontrado na tabela oficial</span>'}</span>
            <button data-trocar="${i}" class="flex-none text-copper-700 underline">trocar</button>
          </div>`
@@ -647,7 +708,7 @@ async function renderItens() {
       <article id="item-${i}" class="rounded border ${erros.length ? 'border-red-300' : 'border-slate-200'} p-3">
         <div class="grid items-start gap-3 sm:grid-cols-[1fr_11rem_auto]">
           <div>
-            <label class="rotulo" for="busca-${i}">${i + 1}. Produto ou serviço ${seloItem(i)}</label>
+            <label class="rotulo" for="busca-${i}">${i + 1}. Produto ou serviço${botaoAjuda('produto')} ${seloItem(i)}</label>
             <div class="relative">
               <input id="busca-${i}" data-i="${i}" data-k="descricao" data-busca="${i}" value="${esc(it.descricao)}" autocomplete="off" maxlength="120"
                 class="campo${errosLocais[`${i}:descricao`] ? ' campo-erro' : ''}" placeholder="Ex.: queijo de coalho, arroz, consulta médica, 0406.10.90">
@@ -656,7 +717,7 @@ async function renderItens() {
             ${chip}
           </div>
           <div>
-            <label class="rotulo" for="valor-${i}">${S.modo === 'sn' ? ROTULO_VALOR.sn : it.origemBase ? ROTULO_VALOR.nota : ROTULO_VALOR.venda}</label>
+            <label class="rotulo" for="valor-${i}">${S.modo === 'sn' ? ROTULO_VALOR.sn : it.origemBase ? ROTULO_VALOR.nota : ROTULO_VALOR.venda}${botaoAjuda(S.modo === 'sn' ? 'receita' : it.origemBase ? 'baseNota' : 'valorVenda')}</label>
             <input id="valor-${i}" data-i="${i}" data-k="baseCalculo" data-valor="${i}" value="${esc(it.baseCalculo)}" inputmode="decimal" maxlength="22"
               class="campo text-right${errosLocais[`${i}:baseCalculo`] ? ' campo-erro' : ''}" placeholder="0,00">
           </div>
@@ -902,9 +963,11 @@ function validar() {
       for (const k of ['aliqCbs', 'aliqIbsUf', 'aliqIbsMun']) if (!RE_ALIQ.test(String(c[k] ?? '').trim())) { errosLocais[`cab:${k}`] = 'Use só números, ex.: 8,8'; abertos.add('op-mais'); }
     }
     if (vazio(c.cAtivSN)) errosLocais['cab:cAtivSN'] = 'Escolha a atividade da empresa';
+    preencherCbsDoDas();
+    if (vazio(c.pIBSSN)) c.pIBSSN = '0'; // em branco: sem IBS no DAS
     for (const k of ['pCBSSN', 'pIBSSN']) {
       const v = String(c[k] ?? '').trim();
-      if (!v) errosLocais[`cab:${k}`] = 'Informe a alíquota (pode ser 0)';
+      if (!v) errosLocais[`cab:${k}`] = k === 'pCBSSN' ? 'Preencha o DAS de hoje (o sistema calcula a CBS) ou digite a CBS do DAS' : 'Informe a alíquota (pode ser 0)';
       else if (!RE_ALIQ.test(v)) errosLocais[`cab:${k}`] = 'Use só números, ex.: 0,62';
     }
   }
@@ -965,7 +1028,7 @@ function mostrarErroHttp(r) {
     if (alvo?.indice !== null && alvo?.indice !== undefined) errosLocais[`${alvo.indice}:api`] = msg;
     else errosLocais[`cab:${alvo?.campo || 'geral'}`] = msg;
   }
-  const geral = lista.length ? lista.map(erroSimples).join(' ') : (c?.detail || c?.title || `A calculadora respondeu HTTP ${r.status}.`);
+  const geral = lista.length ? lista.map(erroSimples).join(' ') : (c?.detail || c?.title || (r.status === 429 ? 'Muitos cálculos ao mesmo tempo. Espere alguns segundos e clique em Calcular de novo.' : `A calculadora não respondeu como esperado (código ${r.status}). Clique em Calcular de novo; se continuar, avise o responsável pelo sistema.`));
   $('#msg-acao').innerHTML = `<span class="text-red-700">${esc(geral)}</span>`;
 }
 
@@ -1019,7 +1082,7 @@ async function calcularAgora(somenteIndices) {
     renderResultado();
     $('#painel-resultado').scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) {
-    $('#msg-acao').innerHTML = `<span class="text-red-700">Não foi possível falar com a calculadora (${esc(e.message)}). Os serviços estão ligados?</span>`;
+    $('#msg-acao').innerHTML = `<span class="text-red-700">Não foi possível falar com a calculadora da Receita. Espere um pouco e clique em Calcular de novo; se continuar, avise o responsável pelo sistema.</span> <span class="block text-[11px] text-slate-500">Detalhe técnico: ${esc(e.message)}</span>`;
   } finally {
     $('#btn-calcular').disabled = false;
   }
@@ -1120,6 +1183,30 @@ function detalhesTecnicos(interp, aviso, indices, rg) {
     </details>`;
 }
 
+/** Calculou, mas falta um dado de hoje que muda a conta ou a comparação: diz qual e leva até o campo. */
+function faltaHoje() {
+  const cmp = comparativoAtual();
+  if (!cmp) return '';
+  const caixa = (titulo, texto, campo) => `<div class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><p><b>${titulo}</b> ${texto}</p>
+    <button data-acao="ir-hoje" data-campo="${campo}" class="btn-sec mt-2 border-amber-400">Preencher agora</button></div>`;
+  if (cmp.modo !== 'sn' && cmp.semICMSISS) {
+    const servico = (resultado.itensEnviados || []).some((x) => !vazio(x.nbs)) && !(resultado.itensEnviados || []).some((x) => !vazio(x.ncm));
+    return caixa(`Calculado, mas falta o ${servico ? 'ISS' : 'ICMS'} de hoje.`,
+      `Sem ele, a base da CBS/IBS fica com o imposto dentro e a comparação com hoje sai errada. Informe o percentual (ou 0) em "Impostos de hoje" e calcule de novo.`,
+      servico ? 'cab-hojeISS' : 'cab-hojeICMS');
+  }
+  if (cmp.modo === 'sn' && cmp.incompleto) {
+    return caixa('Calculado. Falta o DAS de hoje para comparar.', 'Preencha a alíquota efetiva e a parte de PIS + Cofins do DAS (do extrato do PGDAS-D) para ver quanto muda.', 'cab-hojeDAS');
+  }
+  return '';
+}
+function irParaCampo(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.focus({ preventScroll: true });
+}
+
 function renderResultado() {
   const box = $('#resultado');
   const btnValidos = $('#btn-validos');
@@ -1134,7 +1221,8 @@ function renderResultado() {
     ? '<div class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900"><b>Nenhum item foi calculado.</b> Veja as mensagens em vermelho nos itens, corrija e calcule de novo.</div>'
     : interp.parcial
       ? `<div class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><b>${interp.validos} de ${n} itens foram calculados.</b> Os itens com problema estão em vermelho na lista ao lado. Corrija e calcule de novo, ou use "Calcular sem os itens com problema".</div>`
-      : `<div class="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"><b>Pronto!</b> ${n === 1 ? 'O item foi calculado' : `Todos os ${n} itens foram calculados`} pela calculadora oficial. Confira e clique em <b>Apresentar ao cliente</b>.</div>`;
+      : faltaHoje()
+        || `<div class="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"><b>Pronto!</b> ${n === 1 ? 'O item foi calculado' : `Todos os ${n} itens foram calculados`} pela calculadora oficial. Confira e clique em <b>Apresentar ao cliente</b>.</div>`;
   let previa = '';
   if (interp.validos) {
     const r = rg ? relatorioRG(resultado, cache.csts[resultado.cab.data], cur().cab.hojeRegime) : relatorioSN(resultado);
@@ -1151,7 +1239,7 @@ function renderResultado() {
         <div class="flex flex-wrap items-end gap-2">
           <div class="flex-1"><p class="text-sm font-bold uppercase tracking-wide text-navy-800">Projeção 2026 a 2033${rg ? '' : ': dentro × fora do DAS'}</p>
             <p class="text-xs text-slate-500">Calcula cada ano da transição na calculadora oficial${rg ? '' : ' do Regime Regular (lado por fora)'}.</p></div>
-          <div class="w-40"><label class="rotulo" for="cab-ibsReferencia">IBS de referência (%)</label>
+          <div class="w-40"><label class="rotulo" for="cab-ibsReferencia">IBS de referência (%)${botaoAjuda('referencia')}</label>
             <input id="cab-ibsReferencia" data-cab="ibsReferencia" class="campo" inputmode="decimal" maxlength="7" value="${esc(cur().cab.ibsReferencia ?? IBS_REFERENCIA_PADRAO)}" title="Estimativa: IVA de referência de ~26,5% menos a CBS de 8,8%. A alíquota oficial ainda será fixada."></div>
           <button data-acao="projecao" class="btn-pri">Calcular projeção</button>
         </div>
@@ -1263,7 +1351,7 @@ function renderCompras() {
     </article>`).join('');
   sec.innerHTML = `
     <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
-      <h2 class="font-semibold text-navy-800">Compras do período <span class="text-sm font-normal text-slate-500">(opcional, para os créditos)</span></h2>
+      <h2 data-ancora-ajuda class="font-semibold text-navy-800">Compras do período <span class="text-sm font-normal text-slate-500">(opcional, para os créditos)</span>${botaoAjuda('compras')}</h2>
       <span class="flex flex-wrap gap-2">
         <label class="btn-cobre cursor-pointer" title="NF-e de compra (entrada). Pode escolher vários arquivos">
           Importar XML de compras
@@ -1459,7 +1547,17 @@ document.addEventListener('input', (ev) => {
   if (t.dataset.cli) { S.cliente[t.dataset.cli] = t.value; salvar(); return; }
   if (t.dataset.cab) {
     if (t.dataset.cab === 'data' && anoDaData === null) anoDaData = ano(); // ano antes da edição (para reajustar as bases)
-    cur().cab[t.dataset.cab] = t.value; delete errosLocais[`cab:${t.dataset.cab}`]; salvar();
+    cur().cab[t.dataset.cab] = t.value; delete errosLocais[`cab:${t.dataset.cab}`];
+    if (t.dataset.cab === 'pCBSSN') cur().cab.pCBSSNAuto = false;
+    if (t.dataset.cab === 'hojeDAS' || t.dataset.cab === 'hojePartilhaPC') {
+      preencherCbsDoDas();
+      const aj = document.getElementById('ajuda-pCBSSN'); if (aj) aj.textContent = textoCbsDoDas(cur().cab);
+      const falta = vazio(cur().cab.hojeDAS) || vazio(cur().cab.hojePartilhaPC);
+      const box = document.getElementById('box-das');
+      box?.classList.toggle('border-amber-300', falta); box?.classList.toggle('bg-amber-50', falta);
+      box?.classList.toggle('border-slate-200', !falta); box?.classList.toggle('bg-slate-50', !falta);
+    }
+    salvar();
     if (SO_COMPARATIVO.test(t.dataset.cab)) renderComparativo();
     if (/^hoje(ICMS|ISS)$/.test(t.dataset.cab)) {
       const falta = vazio(cur().cab.hojeICMS) && vazio(cur().cab.hojeISS);
@@ -1561,6 +1659,9 @@ document.addEventListener('click', (ev) => {
     return;
   }
   if (t.dataset.explicar) { explicar(t.dataset.explicar, t.nextElementSibling); return; }
+  if (t.dataset.ajuda) { alternarAjuda(t); return; }
+  if (t.dataset.acao === 'das-mes') { dasDoMes(); return; }
+  if (t.dataset.acao === 'ir-hoje') { irParaCampo(t.dataset.campo); return; }
   if (t.dataset.acao === 'xml') { baixarXml(); return; }
   if (t.dataset.acao === 'planilha') { baixarPlanilha(); return; }
   if (t.dataset.acao === 'projecao') { rodarProjecao(); return; }
@@ -1575,6 +1676,7 @@ document.addEventListener('click', (ev) => {
     case 'btn-colar': $('#painel-colar').classList.toggle('hidden'); $('#txt-colar').focus(); break;
     case 'btn-colar-ok': adicionarColagem(); break;
     case 'btn-colar-cancelar': $('#painel-colar').classList.add('hidden'); break;
+    case 'btn-exemplo-guia':
     case 'btn-exemplo': {
       if (!podeTrocar()) break;
       S.simId = ''; assinaturaSalva = null;

@@ -110,10 +110,17 @@
     <div id="aviso-desatualizado" class="hidden rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
       <b>Os dados mudaram depois do cálculo.</b> O resultado abaixo ainda é o anterior: clique em <b>Calcular</b> para atualizar.
     </div>
-    <section id="resultado-vazio" class="rounded-md border-2 border-dashed border-slate-300 bg-white/70 p-6 text-center text-sm text-slate-500">
-      <p class="font-semibold text-navy-800"><span class="passo">4</span> Resultado</p>
-      <p class="mt-2">Preencha os itens ao lado e clique em <b>Calcular</b> (ou <kbd class="rounded border px-1">Ctrl</kbd>+<kbd class="rounded border px-1">Enter</kbd>).</p>
-      <p class="mt-1">O resultado aparece aqui, sem sair da lista de itens.</p>
+    <section id="resultado-vazio" class="rounded-md border-2 border-dashed border-slate-300 bg-white/70 p-5 text-sm text-slate-700">
+      <p class="font-semibold text-navy-800">Como usar, em 4 passos</p>
+      <ol class="mt-3 space-y-2.5">
+        <li class="flex gap-2"><span class="passo flex-none">1</span><span><b>Cliente:</b> escreva o nome da empresa (aparece no relatório).</span></li>
+        <li class="flex gap-2"><span class="passo flex-none">2</span><span><b>Empresa:</b> escolha <b>Lucro Presumido ou Real</b> ou <b>Simples</b> e preencha os <b>impostos de hoje</b> (o ICMS ou o ISS; no Simples, o DAS). Na dúvida, clique no <span class="ajuda-btn">?</span> ao lado do campo.</span></li>
+        <li class="flex gap-2"><span class="passo flex-none">3</span><span><b>Itens:</b> clique em <b>Importar XML da nota</b> ou digite o nome do produto (ex.: "arroz"), escolha na lista e informe o valor da venda.</span></li>
+        <li class="flex gap-2"><span class="passo flex-none">4</span><span>Clique em <b>Calcular</b>. O resultado aparece aqui. Depois, <b>Apresentar ao cliente</b> gera o PDF.</span></li>
+      </ol>
+      <p class="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3 text-slate-600">Primeira vez?
+        <button id="btn-exemplo-guia" class="btn-sec">Ver um exemplo pronto</button>
+        <span class="text-xs">Ele preenche tudo; é só clicar em Calcular.</span></p>
     </section>
     <section id="resultado" class="hidden space-y-3"></section>
    </aside>

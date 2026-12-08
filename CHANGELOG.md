@@ -10,6 +10,25 @@ Enquanto uma mudança não vira versão, ela fica em **Não lançado**. O comand
 
 ## [Não lançado]
 
+## [0.12.0] - 2026-12-08
+
+### Adicionado
+- **Ajuda para quem está começando:**
+  - antes do primeiro cálculo, o painel mostra "Como usar, em 4 passos", com o botão do exemplo pronto;
+  - um "?" ao lado de cada termo técnico (ICMS e ISS de hoje, PIS e Cofins, NCM, tratamento tributário, DAS,
+    partilha, CBS do DAS, valor da venda, compras) explica o termo e onde achar o dado.
+- **Simples: "Calcule pelo DAS do mês":** com a receita do mês, o total do DAS, o PIS + Cofins e o ICMS ou ISS da
+  guia, a tela preenche a alíquota efetiva e as partes do DAS.
+- **Simples: a CBS dentro do DAS é preenchida sozinha** (alíquota efetiva × parte de PIS + Cofins). O valor digitado
+  pelo contador é respeitado.
+- Bateria da interface: grupo `usabilidade`, com 20 casos.
+
+### Alterado
+- **O resultado diz o que falta:** calculado sem o ICMS ou o ISS de hoje (ou sem o DAS de hoje, no Simples), o topo
+  do resultado avisa no lugar do "Pronto!", e o botão "Preencher agora" leva até o campo.
+- **Simples:** o DAS de hoje vem primeiro, em destaque enquanto falta; o IBS do DAS em branco vale 0.
+- **Mensagens de erro da calculadora** dizem o que fazer, sem termos de informática.
+
 ## [0.11.0] - 2026-12-08
 
 ### Corrigido

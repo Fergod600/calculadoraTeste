@@ -13,6 +13,8 @@
   .selo { @apply inline-block rounded-full px-2 py-0.5 text-xs font-semibold; }
   .passo { @apply mr-1 inline-flex h-6 w-6 items-center justify-center rounded-full bg-navy-800 text-xs font-bold text-white; }
   .ajuda { @apply mt-1 block text-[11px] leading-snug text-slate-500; }
+  .ajuda-btn { @apply ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-copper-300 align-middle text-[11px] font-bold leading-none text-copper-700 hover:bg-copper-50 focus:outline-none focus:ring-1 focus:ring-copper-500; }
+  .ajuda-texto { @apply mb-1.5 rounded bg-sky-50 px-2 py-1.5 text-xs leading-snug text-sky-900; }
 }
 
 /* ------------------------------------------------------------------ apresentação ao cliente */
